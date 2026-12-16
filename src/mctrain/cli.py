@@ -203,6 +203,50 @@ def run_score(args):
   return 0
 
 
+def run_relabel(args):
+  from .relabel import PermissionNotStated, relabel
+
+  out = Path(args.out)
+  if out.exists() and not (args.resume or args.overwrite or args.dry_run):
+    raise ValueError(f"{out} exists; add --resume to continue it or --overwrite to replace it")
+  selection = selection_from(args, require_used_reply=False, outcomes=())
+  try:
+    counts = relabel(
+      client_from(args),
+      args.traces,
+      out,
+      selection,
+      terms_allow_training=args.teacher_terms_allow_training,
+      think=args.think,
+      scrub=args.scrub,
+      keep_text=args.keep_text_replies,
+      limit=args.limit,
+      workers=args.workers,
+      resume=args.resume,
+      dry_run=args.dry_run,
+      progress=progress_printer(),
+    )
+  except PermissionNotStated as refusal:
+    print(refusal, file=sys.stderr)
+    return 2
+  print(f"sessions: {counts['sessions']} found; calls of the chosen roles and kinds: {counts['selected']}")
+  if counts["sessionsSkipped"]:
+    print(counts_table("Sessions left out", counts["sessionsSkipped"]))
+  if counts["skipped"]:
+    print(counts_table("Calls not sent", counts["skipped"]))
+  if args.dry_run:
+    print(f"dry run: {counts['sent']} requests would be sent to {args.model}; nothing was sent or written")
+    return 0
+  print(f"sent {counts['sent']} requests to {args.model}; wrote {counts['written']} examples to {out}")
+  if counts["unusable"]:
+    print(counts_table("Teacher answers not used", counts["unusable"]))
+  for error in counts.get("errors", []):
+    print(f"  {error}", file=sys.stderr)
+  if args.scrub and counts["written"]:
+    print("Scrubbing is best-effort: read a sample before publishing.")
+  return 0
+
+
 def build_parser():
   parser = argparse.ArgumentParser(
     prog="mctrain", description="Turns Mindcraft training traces into datasets and fine-tuned models."
@@ -235,6 +279,33 @@ def build_parser():
   add_endpoint_arguments(score, "model")
   score.add_argument("--out", help="write the full report as JSON to this file")
   score.set_defaults(run=run_score)
+
+  relabel = commands.add_parser("relabel", help="have a teacher answer a student's recorded requests")
+  relabel.add_argument(
+    "traces", nargs="+", help="the student's sessions: a session folder or any folder above"
+  )
+  relabel.add_argument("--out", required=True, help="the dataset file to write")
+  add_endpoint_arguments(relabel, "teacher")
+  relabel.add_argument(
+    "--teacher-terms-allow-training",
+    action="store_true",
+    help="state that the teacher's terms of service and license allow training another model on its "
+    "replies. Without it the command refuses to run",
+  )
+  add_selection_arguments(relabel, outcome=False)
+  add_think_argument(relabel)
+  add_scrub_argument(relabel)
+  relabel.add_argument(
+    "--keep-text-replies",
+    action="store_true",
+    help="keep a teacher reply that calls no tool although tools were offered",
+  )
+  relabel.add_argument(
+    "--resume", action="store_true", help="add to the output file, skipping calls it already holds"
+  )
+  relabel.add_argument("--overwrite", action="store_true", help="replace the output file")
+  relabel.add_argument("--dry-run", action="store_true", help="count the requests without sending any")
+  relabel.set_defaults(run=run_relabel)
 
   return parser
 
