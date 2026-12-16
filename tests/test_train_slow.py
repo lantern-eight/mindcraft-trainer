@@ -80,3 +80,41 @@ dir = "{tmp_path / "run"}"
   weights = load_file(adapter / "adapter_model.safetensors")
   b_matrices = [tensor for name, tensor in weights.items() if "lora_B" in name]
   assert b_matrices and any(bool(tensor.abs().sum() > 0) for tensor in b_matrices)
+
+
+@pytest.mark.slow
+def test_the_builtin_chat_template_trains_and_is_saved_with_the_adapter(tmp_path, capsys):
+  pytest.importorskip("torch")
+  pytest.importorskip("peft")
+  for day in range(1, 4):
+    simple_session(tmp_path / "traces", f"202701{day:02d}-080000-{day:04x}", steps=2)
+  data = tmp_path / "data"
+  assert main(["export", str(tmp_path / "traces"), "--out", str(data), "--val-fraction", "0"]) == 0
+  config = tmp_path / "config.toml"
+  config.write_text(
+    f"""
+[model]
+base = "{TINY_MODEL}"
+device = "cpu"
+chat_template = "builtin"
+
+[data]
+train = "{data / "train.jsonl"}"
+
+[training]
+gradient_accumulation = 1
+max_steps = 1
+
+[output]
+dir = "{tmp_path / "run"}"
+"""
+  )
+  assert main(["train", "--config", str(config)]) == 0
+  capsys.readouterr()
+
+  run = json.loads((tmp_path / "run" / "run.json").read_text())
+  assert run["chatTemplate"] == "mctrain-builtin"
+  assert run["data"]["train"]["used"] == 6 and run["data"]["train"]["boundaryFallback"] == 0
+  assert "validation" not in run["data"] and run["evaluation"] == {}
+  saved = (tmp_path / "run" / "adapter" / "chat_template.jinja").read_text()
+  assert "<tool_call>" in saved and "<tools>" in saved

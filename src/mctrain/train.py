@@ -223,7 +223,12 @@ def prepare_data(config, tokenizer, log):
   return encoded, described
 
 
-def train(config, dry_run=False, log=print):
+def say(message):
+  """Prints a line at once, so that a run whose output goes to a file can be followed."""
+  print(message, flush=True)
+
+
+def train(config, dry_run=False, log=say):
   """Runs one fine-tuning and returns what was written to `run.json`.
 
   With `dry_run`, only the tokenizer is loaded: the datasets are encoded and counted, and nothing is trained
