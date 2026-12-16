@@ -1,0 +1,63 @@
+# A training run for `mctrain train --config configs/train.example.toml`.
+# Every setting is shown with its default except the ones marked "required".
+# Trying another base model means changing [model] and nothing else.
+
+[model]
+# Required. A Hugging Face model ID or a local folder. The model's chat template must be able to write
+# tools and tool calls; `mctrain train` stops and says so when it cannot.
+base = "Qwen/Qwen3-4B"
+
+# "auto" loads the base model in 4-bit when there is a CUDA GPU and bitsandbytes is installed.
+# true demands 4-bit, false forbids it. Without 4-bit the model is loaded whole (CPU, Apple MPS).
+load_in_4bit = "auto"
+
+# The weights' type when not in 4-bit: "auto" is bfloat16 on CUDA and float32 elsewhere.
+# "float16" or "bfloat16" halve the memory on Apple MPS but are untested there.
+dtype = "auto"
+
+# "auto" picks CUDA, then Apple MPS, then the CPU. "cpu" forces the CPU.
+device = "auto"
+
+# A Jinja file to use in place of the model's own chat template, or "builtin" for mctrain's plain one.
+chat_template = ""
+
+# Extra variables for the chat template. Qwen3's takes enable_thinking, for one.
+# [model.template_options]
+# enable_thinking = false
+
+[data]
+# Required. A file written by `mctrain export` or `mctrain relabel`.
+train = "out/dataset/train.jsonl"
+# Held-out examples for a loss before and after training. "" for none.
+validation = "out/dataset/validation.jsonl"
+# In tokens. An example longer than this is dropped whole and counted, never cut. Memory grows with it.
+max_seq_length = 8192
+
+[lora]
+r = 16
+alpha = 32
+dropout = 0.05
+# "all-linear", or a list of module names such as ["q_proj", "k_proj", "v_proj", "o_proj"].
+target_modules = "all-linear"
+
+[training]
+learning_rate = 1e-4
+epochs = 1.0
+# One example at a time, with the gradient added up over 16 of them, keeps memory low.
+batch_size = 1
+gradient_accumulation = 16
+# The share of steps over which the learning rate climbs from 0.
+warmup = 0.03
+scheduler = "cosine"
+weight_decay = 0.0
+max_grad_norm = 1.0
+# Recomputes activations in the backward pass instead of keeping them: less memory, somewhat slower.
+gradient_checkpointing = true
+seed = 0
+logging_steps = 10
+# Above 0, stop after this many optimizer steps whatever `epochs` says.
+max_steps = -1
+
+[output]
+# Receives `adapter/` (the LoRA adapter and the tokenizer with its chat template) and `run.json`.
+dir = "out/run"

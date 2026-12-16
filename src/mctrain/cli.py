@@ -247,6 +247,25 @@ def run_relabel(args):
   return 0
 
 
+def run_train(args):
+  from .train import train
+  from .trainconfig import load_config
+
+  overrides = {
+    ("data", "train"): args.train_file,
+    ("data", "validation"): args.validation_file,
+    ("output", "dir"): args.out,
+    ("training", "max_steps"): args.max_steps,
+  }
+  config = load_config(args.config, overrides)
+  report = train(config, dry_run=args.dry_run)
+  if args.dry_run:
+    print("dry run: the datasets were encoded and counted; nothing was trained or written")
+  elif report["data"]["train"]["droppedTooLong"]:
+    print(f"{report['data']['train']['droppedTooLong']} training examples were too long and were left out")
+  return 0
+
+
 def build_parser():
   parser = argparse.ArgumentParser(
     prog="mctrain", description="Turns Mindcraft training traces into datasets and fine-tuned models."
@@ -306,6 +325,19 @@ def build_parser():
   relabel.add_argument("--overwrite", action="store_true", help="replace the output file")
   relabel.add_argument("--dry-run", action="store_true", help="count the requests without sending any")
   relabel.set_defaults(run=run_relabel)
+
+  train = commands.add_parser("train", help="fine-tune a LoRA adapter on a dataset (needs the train extra)")
+  train.add_argument("--config", required=True, help="the training configuration, a TOML file")
+  train.add_argument("--train-file", help="the training examples, in place of data.train")
+  train.add_argument("--validation-file", help="the held-out examples, in place of data.validation")
+  train.add_argument("--out", help="the run's folder, in place of output.dir")
+  train.add_argument("--max-steps", type=int, help="stop after this many optimizer steps")
+  train.add_argument(
+    "--dry-run",
+    action="store_true",
+    help="encode the datasets with the base model's tokenizer and report their lengths, without training",
+  )
+  train.set_defaults(run=run_train)
 
   return parser
 
