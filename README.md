@@ -176,9 +176,12 @@ call depends on the server, and has not been tried.
 ### Hardware
 
 The defaults aim at a GPU with 10 GB of memory: 4-bit weights, batch size 1 with the gradient added up over
-16 examples, and activation checkpointing. Memory use grows with `data.max_seq_length`, and a Task request
-with its full tool list runs to several thousand tokens, so check the token counts with `--dry-run` and lower
-`max_seq_length` or pick a smaller base model if a run does not fit.
+16 examples, and activation checkpointing. Memory use grows with `data.max_seq_length`, and most of a Task
+request is its tool list. Measured with Qwen3's tokenizer on sessions from the agent's gym: about 4,400
+tokens when the Brain named the tools the Task may use, and 11,500 to 11,900 when it named none and the Task
+was offered all 88. The default `max_seq_length` of 8192 leaves the second kind out, every one of them, and
+says so. Check the token counts with `--dry-run` first; then raise `max_seq_length` if the memory is there,
+or pick a smaller base model, or export only the sessions with short tool lists.
 
 | Machine | What happens | Status |
 |---|---|---|
@@ -390,7 +393,9 @@ Run for real while writing this version, all on one Linux machine with no GPU:
 - `mctrain serve` with stock `Qwen/Qwen3-0.6B` on the CPU, and the agent playing two scenarios of its gym
   against it (profile api `lmstudio`): requests, tool calls and token counts went through and were recorded
   in the traces. It passed neither scenario, as expected of a model that size.
-- `stats` and `export` on 31 sessions recorded by the agent's gym from recorded replies.
+- `stats` and `export` on 31 sessions recorded by the agent's gym from recorded replies, and
+  `train --dry-run` on the 61 examples they gave (which is where the token counts under "Hardware" come
+  from).
 
 The made-up sessions are nearly identical to each other, so those numbers show that the pieces work
 together. They say nothing about how well a model will play.
