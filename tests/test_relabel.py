@@ -173,6 +173,7 @@ def test_relabel_can_stop_and_continue(tmp_path, capsys):
   student_session(tmp_path / "traces")
   with StubServer(teacher) as stub:
     assert run(tmp_path, stub, "--teacher-terms-allow-training", "--limit", "1") == 0
+    assert "stopped at --limit 1" in capsys.readouterr().out
     assert run(tmp_path, stub, "--teacher-terms-allow-training") == 1
     assert "exists" in capsys.readouterr().err
     assert run(tmp_path, stub, "--teacher-terms-allow-training", "--resume") == 0

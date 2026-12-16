@@ -197,6 +197,10 @@ def run_score(args):
     client_from(args), args.dataset, limit=args.limit, workers=args.workers, progress=progress_printer()
   )
   print(render(report))
+  # A few of the errors, enough to see what is wrong with the endpoint.
+  errors = sorted({result["error"] for result in report["results"] if "error" in result})
+  for error in errors[:3]:
+    print(f"  {error}", file=sys.stderr)
   if args.out:
     write_report(report, args.out)
     print(f"wrote {args.out}")
@@ -230,6 +234,8 @@ def run_relabel(args):
     print(refusal, file=sys.stderr)
     return 2
   print(f"sessions: {counts['sessions']} found; calls of the chosen roles and kinds: {counts['selected']}")
+  if counts.get("stoppedAtLimit"):
+    print(f"stopped at --limit {args.limit}; the counts cover the sessions read up to there")
   if counts["sessionsSkipped"]:
     print(counts_table("Sessions left out", counts["sessionsSkipped"]))
   if counts["skipped"]:

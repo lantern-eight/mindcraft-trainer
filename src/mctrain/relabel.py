@@ -146,6 +146,7 @@ def relabel(
   items = []
   for item in pending:
     if limit is not None and len(items) >= limit:
+      counts["stoppedAtLimit"] = True
       break
     items.append(item)
   if dry_run:

@@ -176,8 +176,9 @@ def test_the_score_command_prints_a_table_and_writes_the_report(tmp_path, capsys
       "2",
     ]
     assert main([*args, "--out", str(out), "--key-env", "STUB_KEY", "--max-tokens", "64"]) == 0
-  printed = capsys.readouterr().out
-  assert "same tools as recorded" in printed and "collectBlocks" in printed
+  captured = capsys.readouterr()
+  assert "same tools as recorded" in captured.out and "collectBlocks" in captured.out
+  assert captured.err == ""
 
   assert len(stub.requests) == 2
   assert stub.requests[0]["headers"]["Authorization"] == "Bearer made-up-key"
@@ -185,6 +186,15 @@ def test_the_score_command_prints_a_table_and_writes_the_report(tmp_path, capsys
   report = json.loads(out.read_text())
   assert report["summary"]["examples"] == 2
   assert "made-up-key" not in out.read_text()
+
+
+def test_the_score_command_shows_why_requests_failed(tmp_path, capsys):
+  dataset = build_dataset(tmp_path)
+  with StubServer(lambda body: (400, {"error": "the request exceeds the context size"})) as stub:
+    assert main(["score", str(dataset), "--url", stub.url, "--model", "candidate"]) == 0
+  captured = capsys.readouterr()
+  assert "errors (no usable answer)" in captured.out
+  assert captured.err.count("exceeds the context size") == 1
 
 
 def test_scoring_without_the_named_key_stops_before_any_request(tmp_path, capsys, monkeypatch):
