@@ -2,7 +2,9 @@
 
 import argparse
 import json
+import os
 import sys
+from pathlib import Path
 
 from . import __version__
 from .selection import OUTCOMES, Selection
@@ -72,6 +74,24 @@ def add_selection_arguments(parser, outcome=True):
   )
 
 
+def add_think_argument(parser):
+  parser.add_argument(
+    "--think",
+    choices=("keep", "strip"),
+    default="keep",
+    help="what to do with the reply's <think>...</think> text and reported reasoning (default: keep)",
+  )
+
+
+def add_scrub_argument(parser):
+  parser.add_argument(
+    "--scrub",
+    action="store_true",
+    help="replace the bot's and players' names with placeholders and take out home paths, e-mail "
+    "addresses, IP addresses and anything that looks like an API key. Best-effort",
+  )
+
+
 def selection_from(args, **overrides):
   fields = {"roles": args.roles, "kinds": args.kinds, "include_not_allowed": args.include_not_allowed}
   if hasattr(args, "outcome"):
@@ -128,6 +148,61 @@ def run_export(args):
   return 0
 
 
+def add_endpoint_arguments(parser, who):
+  parser.add_argument(
+    "--url", required=True, help=f"the {who}'s OpenAI-compatible base URL, such as http://localhost:11434/v1"
+  )
+  parser.add_argument("--model", required=True, help=f"the {who}'s model name as the endpoint knows it")
+  parser.add_argument(
+    "--key-env",
+    metavar="NAME",
+    help="the environment variable that holds the API key; no key is sent without it",
+  )
+  parser.add_argument(
+    "--timeout", type=float, default=120.0, help="seconds to wait for one answer (default: 120)"
+  )
+  parser.add_argument("--temperature", type=float, default=0.0, help="sampling temperature (default: 0)")
+  parser.add_argument(
+    "--max-tokens", type=int, help="the most tokens one answer may have (default: the endpoint's)"
+  )
+  parser.add_argument("--workers", type=int, default=1, help="requests sent at the same time (default: 1)")
+  parser.add_argument("--limit", type=int, help="stop after this many requests")
+
+
+def client_from(args):
+  from .client import ChatClient, api_key_from
+
+  params = {"temperature": args.temperature}
+  if args.max_tokens:
+    params["max_tokens"] = args.max_tokens
+  key = api_key_from(args.key_env, os.environ)
+  return ChatClient(args.url, args.model, api_key=key, timeout=args.timeout, params=params)
+
+
+def progress_printer():
+  """Shows `done/total` on a terminal and stays quiet when the output is a file."""
+  if not sys.stderr.isatty():
+    return None
+
+  def show(done, total):
+    print(f"\r{done}/{total}", end="\n" if done == total else "", file=sys.stderr, flush=True)
+
+  return show
+
+
+def run_score(args):
+  from .score import render, score, write_report
+
+  report = score(
+    client_from(args), args.dataset, limit=args.limit, workers=args.workers, progress=progress_printer()
+  )
+  print(render(report))
+  if args.out:
+    write_report(report, args.out)
+    print(f"wrote {args.out}")
+  return 0
+
+
 def build_parser():
   parser = argparse.ArgumentParser(
     prog="mctrain", description="Turns Mindcraft training traces into datasets and fine-tuned models."
@@ -144,12 +219,7 @@ def build_parser():
   export.add_argument("traces", nargs="+", help="a session folder, a traces folder, or any folder above them")
   export.add_argument("--out", required=True, help="the dataset folder to write")
   add_selection_arguments(export)
-  export.add_argument(
-    "--think",
-    choices=("keep", "strip"),
-    default="keep",
-    help="what to do with the reply's <think>...</think> text and reported reasoning (default: keep)",
-  )
+  add_think_argument(export)
   export.add_argument(
     "--val-fraction",
     type=fraction,
@@ -157,13 +227,14 @@ def build_parser():
     help="share of sessions that go to validation.jsonl; a session is never split (default: 0.1)",
   )
   export.add_argument("--seed", type=int, default=0, help="seed of the train/validation split (default: 0)")
-  export.add_argument(
-    "--scrub",
-    action="store_true",
-    help="replace the bot's and players' names with placeholders and take out home paths, e-mail "
-    "addresses, IP addresses and anything that looks like an API key. Best-effort",
-  )
+  add_scrub_argument(export)
   export.set_defaults(run=run_export)
+
+  score = commands.add_parser("score", help="compare a model's replies with the recorded ones")
+  score.add_argument("dataset", help="a dataset file, such as validation.jsonl")
+  add_endpoint_arguments(score, "model")
+  score.add_argument("--out", help="write the full report as JSON to this file")
+  score.set_defaults(run=run_score)
 
   return parser
 
