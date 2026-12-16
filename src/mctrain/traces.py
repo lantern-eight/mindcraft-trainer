@@ -144,6 +144,8 @@ def find_sessions(paths):
   found = {}
   for path in paths:
     path = Path(path)
+    if not path.is_dir():
+      raise FileNotFoundError(f"no such folder: {path}")
     if is_session_dir(path):
       found.setdefault(path.resolve(), path)
       continue

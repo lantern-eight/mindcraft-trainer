@@ -94,6 +94,8 @@ def test_sessions_are_found_at_any_depth_oldest_first(tmp_path):
   assert find_sessions([tmp_path, later, first]) == [first, later]
   assert list_sessions(later.parent) == [later]
   assert list_sessions(tmp_path / "missing") == []
+  with pytest.raises(FileNotFoundError, match="missing"):
+    find_sessions([tmp_path / "missing"])
 
 
 def test_the_fixture_writes_lines_the_way_the_recorder_does(tmp_path):

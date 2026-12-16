@@ -16,9 +16,10 @@ dependencies = []
 [project.optional-dependencies]
 # What `mctrain train` needs. bitsandbytes (4-bit loading) only works with CUDA, so it is left out on macOS.
 train = [
-  "torch>=2.4",
-  "transformers>=4.56",
-  "peft>=0.17",
+  "torch>=2.6",
+  # 5.23 renamed gradient checkpointing to activation checkpointing; the code uses the new names.
+  "transformers>=5.23",
+  "peft>=0.22",
   "accelerate>=1.0",
   "jinja2>=3.1",
   "bitsandbytes>=0.46; platform_system != 'Darwin'",
