@@ -272,6 +272,24 @@ def run_train(args):
   return 0
 
 
+def run_serve(args):
+  from .serve import load_generator, make_server
+  from .train import say
+
+  options = {}
+  if args.no_thinking:
+    options["enable_thinking"] = False
+  name = args.name or (Path(args.adapter).resolve().parent.name if args.adapter else args.base)
+  generate = load_generator(args.base, args.adapter, args.device, args.dtype, options, log=say)
+  server = make_server(args.host, args.port, generate, name, log=say)
+  say(f"serving {name} at http://{args.host}:{args.port}/v1 (Ctrl-C stops it)")
+  try:
+    server.serve_forever()
+  finally:
+    server.server_close()
+  return 0
+
+
 def build_parser():
   parser = argparse.ArgumentParser(
     prog="mctrain", description="Turns Mindcraft training traces into datasets and fine-tuned models."
@@ -344,6 +362,27 @@ def build_parser():
     help="encode the datasets with the base model's tokenizer and report their lengths, without training",
   )
   train.set_defaults(run=run_train)
+
+  serve = commands.add_parser(
+    "serve", help="serve a base model, with or without an adapter, as a chat endpoint (needs the train extra)"
+  )
+  serve.add_argument(
+    "--base", required=True, help="the base model: a Hugging Face model ID or a local folder"
+  )
+  serve.add_argument("--adapter", help="a trained adapter's folder, such as out/run/adapter")
+  serve.add_argument("--host", default="127.0.0.1", help="the address to listen on (default: 127.0.0.1)")
+  serve.add_argument("--port", type=int, default=8000, help="the port to listen on (default: 8000)")
+  serve.add_argument("--name", help="the model name to answer with (default: the run's folder, or the base)")
+  serve.add_argument("--device", default="auto", choices=["auto", "cpu"], help="where to run the model")
+  serve.add_argument(
+    "--dtype", default="auto", choices=["auto", "float32", "float16", "bfloat16"], help="the weights' type"
+  )
+  serve.add_argument(
+    "--no-thinking",
+    action="store_true",
+    help="give the chat template enable_thinking=false, for a base model whose template takes it",
+  )
+  serve.set_defaults(run=run_serve)
 
   return parser
 

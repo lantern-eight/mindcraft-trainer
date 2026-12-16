@@ -81,6 +81,17 @@ dir = "{tmp_path / "run"}"
   b_matrices = [tensor for name, tensor in weights.items() if "lora_B" in name]
   assert b_matrices and any(bool(tensor.abs().sum() > 0) for tensor in b_matrices)
 
+  # The adapter can be served as it is: the base model with the adapter merged in answers a request.
+  from mctrain.serve import complete, load_generator
+
+  generate = load_generator(TINY_MODEL, str(adapter), device="cpu", log=lambda _: None)
+  tools = [{"type": "function", "function": {"name": "wave", "parameters": {"type": "object"}}}]
+  answer = complete(
+    {"messages": [{"role": "user", "content": "hi"}], "tools": tools, "max_tokens": 8}, generate, "run"
+  )
+  assert answer["usage"]["prompt_tokens"] > 0 and 0 < answer["usage"]["completion_tokens"] <= 8
+  assert isinstance(answer["choices"][0]["message"]["content"], str)
+
 
 @pytest.mark.slow
 def test_the_builtin_chat_template_trains_and_is_saved_with_the_adapter(tmp_path, capsys):

@@ -13,6 +13,7 @@ the rest:
 | `mctrain train` | Fine-tunes a LoRA adapter on a dataset (QLoRA on a GPU, plain LoRA on CPU or Apple MPS) |
 | `mctrain score` | Sends held-out requests to any OpenAI-compatible endpoint and compares the replies with the recorded ones |
 | `mctrain relabel` | Sends a student model's recorded requests to a teacher and keeps the teacher's replies as examples |
+| `mctrain serve` | Serves a base model, with or without a trained adapter, as a chat endpoint, to try it at once |
 
 The aim is a local open-weights model that plays in the agent, starting with the **Task** role (the model that
 picks the next tool call). Nothing in the code is tied to one role: `--roles` chooses which calls to take.
@@ -254,6 +255,29 @@ takes one file, so join datasets first (`cat a.jsonl b.jsonl > both.jsonl`).
 - `--dry-run` counts the requests without sending any. `--resume` continues a file, skipping the calls
   it already holds. `--scrub` and `--think` work as in export.
 
+## Trying a model at once
+
+```sh
+mctrain serve --base Qwen/Qwen3-4B --adapter out/run/adapter --port 8000
+```
+
+loads the base model, merges the adapter into it when one is given, and answers
+`POST /v1/chat/completions` in OpenAI's shape. `mctrain score` and `mctrain relabel` can be pointed at it
+(`--url http://127.0.0.1:8000/v1`), and so can the agent (step 5 below), which is the short way from a
+finished run to seeing the model play. Without `--adapter` it serves the base model as it is, for a "before"
+to compare with.
+
+The prompt is written with the chat template saved in the adapter's folder, the one training used. Tool
+calls are read back from `<tool_call>{"name": ..., "arguments": ...}</tool_call>` in the model's text, which
+is what Qwen's template, Hermes-style templates and the built-in one have a model write; a model that writes
+its calls another way gets them back as plain text. `--no-thinking` gives the template
+`enable_thinking=false`.
+
+It answers one request at a time, does not stream, and keeps nothing between requests, so every request
+pays for its whole prompt again. It is for trying a model, not for playing with one: on a CPU a Task request
+of 4,400 tokens took 30 to 50 seconds with a 0.6B model. Serve a model you mean to keep through the route
+below.
+
 ## Serving a trained adapter
 
 The agent talks to a model server, so the adapter has to become a model a server can load. The route is:
@@ -328,12 +352,16 @@ mctrain score out/dataset/validation.jsonl --url http://127.0.0.1:8080/v1 --mode
 shows at once whether the served model forms tool calls. A model that learned well in training and returns
 no tool calls here is most likely being served with a different chat template than it was trained with.
 
-**5. Point the agent at it** (not run). In the bot's profile, set the Task role's model. For any
-OpenAI-compatible server such as `llama-server`:
+**5. Point the agent at it.** In the bot's profile, set the Task role's model. For any OpenAI-compatible
+server such as `llama-server` or `mctrain serve`:
 
 ```json
-{ "task_model": { "api": "vllm", "model": "my-task-model", "url": "http://127.0.0.1:8080/v1" } }
+{ "task_model": { "api": "lmstudio", "model": "my-task-model", "url": "http://127.0.0.1:8080/v1" } }
 ```
+
+`lmstudio` is the agent's client for a local OpenAI-compatible server at an address; it was run this way
+against `mctrain serve`. A local model is slow to answer long prompts on modest hardware, so raise
+`request_timeout_seconds` in the profile if requests time out.
 
 or for Ollama:
 
@@ -359,6 +387,11 @@ Run for real while writing this version, all on one Linux machine with no GPU:
 - `mctrain score` against the same server with the recorded session's five Task requests (about 4,600
   tokens each, 30 tools): all five answers were well-formed tool calls, one named the recorded tool.
 
+- `mctrain serve` with stock `Qwen/Qwen3-0.6B` on the CPU, and the agent playing two scenarios of its gym
+  against it (profile api `lmstudio`): requests, tool calls and token counts went through and were recorded
+  in the traces. It passed neither scenario, as expected of a model that size.
+- `stats` and `export` on 31 sessions recorded by the agent's gym from recorded replies.
+
 The made-up sessions are nearly identical to each other, so those numbers show that the pieces work
 together. They say nothing about how well a model will play.
 
@@ -368,8 +401,9 @@ Not run, and so untested:
 - Training on a dataset from real play. The one recorded session at hand does not carry permission to be
   trained on.
 - `score` and `relabel` against Ollama, LM Studio, vLLM or a hosted API.
-- The Ollama and LM Studio steps of "Serving a trained adapter", and playing in the agent with a served
-  model.
+- The Ollama and LM Studio steps of "Serving a trained adapter", and playing in the agent with a model
+  served by them or by `llama-server`.
+- `mctrain serve` on a GPU, and with an adapter of any real size (a slow test serves the tiny model's).
 - Serving a model trained with the built-in chat template. Training with it is covered by the slow tests.
 
 ## Tests
