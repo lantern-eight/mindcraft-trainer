@@ -272,7 +272,9 @@ class SessionBuilder:
     for name, data in self.blobs.items():
       (self.dir / "blobs" / name).write_bytes(data)
     if self.scenario_record:
-      (self.dir / "scenario.json").write_text(json.dumps(self.scenario_record, indent=2) + "\n", encoding="utf-8")
+      (self.dir / "scenario.json").write_text(
+        json.dumps(self.scenario_record, indent=2) + "\n", encoding="utf-8"
+      )
     return self.dir
 
 

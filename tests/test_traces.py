@@ -1,9 +1,9 @@
 import json
 
 import pytest
-from tracebuilder import SessionBuilder, simple_session
 
 from mctrain.traces import BlobNameError, Session, find_sessions, list_sessions, read_lines
+from tracebuilder import SessionBuilder, simple_session
 
 
 def test_reads_a_session_whole(tmp_path):
