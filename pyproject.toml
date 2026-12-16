@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mindcraft-trainer"
+version = "0.1.0"
+description = "Turns Mindcraft training traces into datasets and fine-tuned models."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "CC0-1.0"
+license-files = ["LICENSE"]
+# The reader, stats, export, score and relabel commands use only the standard library.
+dependencies = []
+
+[project.optional-dependencies]
+# What `mctrain train` needs. bitsandbytes (4-bit loading) only works with CUDA, so it is left out on macOS.
+train = [
+  "torch>=2.4",
+  "transformers>=4.56",
+  "peft>=0.17",
+  "accelerate>=1.0",
+  "jinja2>=3.1",
+  "bitsandbytes>=0.46; platform_system != 'Darwin'",
+]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+mctrain = "mctrain.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: downloads a model or trains; run with --run-slow"]
+
+[tool.ruff]
+indent-width = 2
+line-length = 110
+src = ["src", "tests"]
+
+[tool.ruff.format]
+indent-style = "space"
+quote-style = "double"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+# E111 and E114 expect 4-space indentation; this project uses 2.
+ignore = ["E111", "E114", "E117"]
