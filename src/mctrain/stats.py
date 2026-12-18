@@ -1,8 +1,8 @@
 """`mctrain stats`: what a set of traces holds, before anything is exported."""
 
-from .selection import SessionFacts
+from .selection import TraceFacts
 from .table import render_table
-from .traces import Session, find_sessions
+from .traces import Trace, find_traces
 
 STATUSES = ("ok", "error", "timeout", "cancelled")
 TOOL_STATUSES = ("ok", "partial", "failed", "blocked", "cancelled")
@@ -11,13 +11,13 @@ NEVER_RAN = "(no tool_end)"
 
 
 def gather(paths):
-  """Counts over every session at or under `paths`."""
+  """Counts over every trace at or under `paths`."""
   stats = {
-    "sessions": 0,
-    "sessionsByTrainingUse": {},
-    "sessionsByScenarioVerdict": {},
-    "sessionsNotEnded": 0,
-    "sessionsTruncated": 0,
+    "traces": 0,
+    "tracesByTrainingUse": {},
+    "tracesByScenarioVerdict": {},
+    "tracesNotEnded": 0,
+    "tracesTruncated": 0,
     "skippedLines": 0,
     "calls": {},
     "directives": {},
@@ -25,19 +25,19 @@ def gather(paths):
     "labels": {},
     "models": {},
   }
-  for directory in find_sessions(paths):
-    session = Session(directory)
-    facts = SessionFacts(session)
-    manifest = session.manifest or {}
-    stats["sessions"] += 1
-    _add(stats["sessionsByTrainingUse"], session.training_use if session.manifest else "(no manifest)")
-    if session.scenario:
-      _add(stats["sessionsByScenarioVerdict"], str(session.scenario.get("verdict")))
-    stats["sessionsNotEnded"] += 0 if manifest.get("endedAt") else 1
-    stats["sessionsTruncated"] += 1 if manifest.get("truncated") else 0
-    stats["skippedLines"] += session.skipped_lines
+  for directory in find_traces(paths):
+    trace = Trace(directory)
+    facts = TraceFacts(trace)
+    manifest = trace.manifest or {}
+    stats["traces"] += 1
+    _add(stats["tracesByTrainingUse"], trace.training_use if trace.manifest else "(no manifest)")
+    if trace.scenario:
+      _add(stats["tracesByScenarioVerdict"], str(trace.scenario.get("verdict")))
+    stats["tracesNotEnded"] += 0 if manifest.get("endedAt") else 1
+    stats["tracesTruncated"] += 1 if manifest.get("truncated") else 0
+    stats["skippedLines"] += trace.skipped_lines
 
-    for call in session.calls:
+    for call in trace.calls:
       row = stats["calls"].setdefault((str(call.get("role")), str(call.get("kind"))), {})
       _add(row, str(call.get("status")))
       if call.get("callId") in facts.dropped:
@@ -46,12 +46,12 @@ def gather(paths):
       for tool in facts.tool_statuses(call):
         _add(stats["toolCalls"].setdefault(str(tool["name"]), {}), tool["status"] or NEVER_RAN)
 
-    started = {event.get("directiveId") for event in session.events if event.get("type") == "directive_start"}
+    started = {event.get("directiveId") for event in trace.events if event.get("type") == "directive_start"}
     for directive_id in started | set(facts.directive_ends):
       end = facts.directive_ends.get(directive_id)
       _add(stats["directives"], str(end.get("outcome")) if end else NO_END)
 
-    for label in session.labels:
+    for label in trace.labels:
       _add(stats["labels"], str(label.get("rating")))
 
   # JSON has no tuple keys.
@@ -74,15 +74,14 @@ def render(stats):
   parts = []
   parts.append(
     render_table(
-      ["sessions", "count"],
-      [["all", stats["sessions"]]]
-      + [[f"trainingUse {use}", count] for use, count in sorted(stats["sessionsByTrainingUse"].items())]
+      ["traces", "count"],
+      [["all", stats["traces"]]]
+      + [[f"trainingUse {use}", count] for use, count in sorted(stats["tracesByTrainingUse"].items())]
       + [
-        [f"scenario {verdict}", count]
-        for verdict, count in sorted(stats["sessionsByScenarioVerdict"].items())
+        [f"scenario {verdict}", count] for verdict, count in sorted(stats["tracesByScenarioVerdict"].items())
       ]
-      + [["not ended (process killed)", stats["sessionsNotEnded"]]]
-      + [["stopped at the size cap", stats["sessionsTruncated"]]]
+      + [["not ended (process killed)", stats["tracesNotEnded"]]]
+      + [["stopped at the size cap", stats["tracesTruncated"]]]
       + [["log lines skipped (cut off)", stats["skippedLines"]]],
     )
   )

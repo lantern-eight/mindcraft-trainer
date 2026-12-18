@@ -1,7 +1,7 @@
 """`mctrain relabel`: asks a teacher what it would have said where a student was.
 
-A student model that plays reaches situations the teacher's own sessions never show, most of all after its
-own mistakes. Each call of the student's sessions holds the request exactly as it was sent, so the same
+A student model that plays reaches situations the teacher's own traces never show, most of all after its
+own mistakes. Each call of the student's traces holds the request exactly as it was sent, so the same
 request can be sent to a teacher, and the teacher's reply becomes an example for that situation. Training on
 those examples and playing again is the loop known as DAgger.
 """
@@ -14,8 +14,8 @@ from .client import EndpointError, ask_all, parse_reply
 from .examples import ExampleError, assistant_message, base_meta, dumps, request_of
 from .export import write_jsonl_line
 from .scrub import Scrubber
-from .selection import is_selected, session_skip_reason
-from .traces import Session, find_sessions
+from .selection import is_selected, trace_skip_reason
+from .traces import Trace, find_traces
 
 PERMISSION_FLAG = "--teacher-terms-allow-training"
 
@@ -29,29 +29,29 @@ class PermissionNotStated(Exception):
   """The user has not said that the teacher's terms allow training on its output."""
 
 
-def pending_requests(session_dirs, selection, counts, done=()):
-  """Yields `(session, call, messages, tools)` for each selected call whose request can be rebuilt.
+def pending_requests(trace_dirs, selection, counts, done=()):
+  """Yields `(trace, call, messages, tools)` for each selected call whose request can be rebuilt.
 
-  A request that says exactly what an earlier one of the same session said is sent once. `done` holds the
-  `(sessionId, callId)` pairs an earlier run already answered.
+  A request that says exactly what an earlier one of the same trace said is sent once. `done` holds the
+  `(runId, callId)` pairs an earlier run already answered.
   """
-  for directory in session_dirs:
-    session = Session(directory)
-    counts["sessions"] += 1
-    reason = session_skip_reason(session, selection)
+  for directory in trace_dirs:
+    trace = Trace(directory)
+    counts["traces"] += 1
+    reason = trace_skip_reason(trace, selection)
     if reason:
-      _add(counts["sessionsSkipped"], reason)
+      _add(counts["tracesSkipped"], reason)
       continue
     seen = set()
-    for call in session.calls:
+    for call in trace.calls:
       if not is_selected(call, selection):
         continue
       counts["selected"] += 1
-      if (session.session_id, call.get("callId")) in done:
+      if (trace.run_id, call.get("callId")) in done:
         _add(counts["skipped"], "already_done")
         continue
       try:
-        messages, tools, _images = request_of(session, call)
+        messages, tools, _images = request_of(trace, call)
       except ExampleError as error:
         _add(counts["skipped"], error.reason)
         continue
@@ -60,10 +60,10 @@ def pending_requests(session_dirs, selection, counts, done=()):
         _add(counts["skipped"], "same_request")
         continue
       seen.add(digest)
-      yield session, call, messages, tools
+      yield trace, call, messages, tools
 
 
-def teacher_example(session, call, messages, tools, completion, teacher_model, think, keep_text):
+def teacher_example(trace, call, messages, tools, completion, teacher_model, think, keep_text):
   """The example for one teacher answer, or the reason the answer cannot be used."""
   reply = parse_reply(completion.message)
   if reply["malformed"]:
@@ -77,7 +77,7 @@ def teacher_example(session, call, messages, tools, completion, teacher_model, t
     if tools and not keep_text:
       return None, "teacher_called_no_tool"
 
-  meta = base_meta(session, call)
+  meta = base_meta(trace, call)
   # `model` names who wrote the final message, as it does in an exported example.
   meta.pop("provider", None)
   meta.pop("servedModel", None)
@@ -96,7 +96,7 @@ def teacher_example(session, call, messages, tools, completion, teacher_model, t
 
 
 def done_pairs(path):
-  """The `(sessionId, callId)` pairs of the examples already in an output file."""
+  """The `(runId, callId)` pairs of the examples already in an output file."""
   pairs = set()
   with Path(path).open(encoding="utf-8") as handle:
     for line in handle:
@@ -104,7 +104,7 @@ def done_pairs(path):
         meta = json.loads(line).get("meta") or {}
       except (ValueError, AttributeError):
         continue
-      pairs.add((meta.get("sessionId"), meta.get("callId")))
+      pairs.add((meta.get("runId"), meta.get("callId")))
   return pairs
 
 
@@ -124,7 +124,7 @@ def relabel(
   dry_run=False,
   progress=None,
 ):
-  """Relabels the selected calls of the sessions at or under `paths` and returns the counts.
+  """Relabels the selected calls of the traces at or under `paths` and returns the counts.
 
   With `dry_run`, nothing is sent or written: the counts say how many requests there would be.
   """
@@ -133,8 +133,8 @@ def relabel(
   out_path = Path(out_path)
   done = done_pairs(out_path) if resume and out_path.exists() else set()
   counts = {
-    "sessions": 0,
-    "sessionsSkipped": {},
+    "traces": 0,
+    "tracesSkipped": {},
     "selected": 0,
     "skipped": {},
     "sent": 0,
@@ -142,7 +142,7 @@ def relabel(
     "unusable": {},
   }
 
-  pending = pending_requests(find_sessions(paths), selection, counts, done)
+  pending = pending_requests(find_traces(paths), selection, counts, done)
   items = []
   for item in pending:
     if limit is not None and len(items) >= limit:
@@ -156,8 +156,8 @@ def relabel(
   scrubbers = {}
   out_path.parent.mkdir(parents=True, exist_ok=True)
   with out_path.open("a" if resume else "w", encoding="utf-8") as handle:
-    answers = ask_all(client, [(messages, tools) for _session, _call, messages, tools in items], workers)
-    for (session, call, messages, tools), answer in zip(items, answers, strict=True):
+    answers = ask_all(client, [(messages, tools) for _trace, _call, messages, tools in items], workers)
+    for (trace, call, messages, tools), answer in zip(items, answers, strict=True):
       counts["sent"] += 1
       if isinstance(answer, EndpointError):
         _add(counts["unusable"], "teacher_error")
@@ -167,13 +167,13 @@ def relabel(
           errors.append(str(answer))
       else:
         example, reason = teacher_example(
-          session, call, messages, tools, answer, client.model, think, keep_text
+          trace, call, messages, tools, answer, client.model, think, keep_text
         )
         if reason:
           _add(counts["unusable"], reason)
         else:
           if scrub:
-            scrubber = scrubbers.setdefault(session.session_id, Scrubber.for_session(session))
+            scrubber = scrubbers.setdefault(trace.run_id, Scrubber.for_trace(trace))
             example = scrubber.example(example)
           write_jsonl_line(handle, example)
           handle.flush()

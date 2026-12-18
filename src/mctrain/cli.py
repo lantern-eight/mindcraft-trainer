@@ -42,10 +42,10 @@ def add_selection_arguments(parser, outcome=True):
     help="call kinds to take: tools, text (default: tools)",
   )
   parser.add_argument(
-    "--include-sessions-not-allowed-for-training",
+    "--include-traces-not-allowed-for-training",
     dest="include_not_allowed",
     action="store_true",
-    help="also take sessions whose manifest does not say trainingUse: allowed. For private experiments "
+    help="also take traces whose manifest does not say trainingUse: allowed. For private experiments "
     "only: nothing says those replies may be trained on. Each such example's meta says so",
   )
   if not outcome:
@@ -126,21 +126,19 @@ def run_export(args):
     validation_fraction=args.val_fraction,
     seed=args.seed,
   )
-  sessions, calls = report["sessions"], report["calls"]
-  print(f"sessions: {sessions['found']} found, {sessions['used']} used")
-  if sessions["skipped"]:
-    print(counts_table("Sessions left out", sessions["skipped"]))
+  traces, calls = report["traces"], report["calls"]
+  print(f"traces: {traces['found']} found, {traces['used']} used")
+  if traces["skipped"]:
+    print(counts_table("Traces left out", traces["skipped"]))
   print(
     f"calls: {calls['seen']} seen, {calls['selected']} of the chosen roles and kinds, {calls['kept']} kept"
   )
   if calls["dropped"]:
     print(counts_table("Calls left out", calls["dropped"]))
   for split in ("train", "validation"):
-    print(f"{split}: {report['examples'][split]} examples from {report['splitSessions'][split]} sessions")
+    print(f"{split}: {report['examples'][split]} examples from {report['splitTraces'][split]} traces")
   if args.val_fraction > 0 and calls["kept"] and not report["examples"]["validation"]:
-    print(
-      "note: no session fell in the validation split; with few sessions that is chance. Try another --seed."
-    )
+    print("note: no trace fell in the validation split; with few traces that is chance. Try another --seed.")
   if args.scrub:
     replaced = ", ".join(f"{count} {kind}" for kind, count in report["scrubbed"].items())
     print(f"scrubbed: {replaced}. Scrubbing is best-effort: read a sample before publishing.")
@@ -233,11 +231,11 @@ def run_relabel(args):
   except PermissionNotStated as refusal:
     print(refusal, file=sys.stderr)
     return 2
-  print(f"sessions: {counts['sessions']} found; calls of the chosen roles and kinds: {counts['selected']}")
+  print(f"traces: {counts['traces']} found; calls of the chosen roles and kinds: {counts['selected']}")
   if counts.get("stoppedAtLimit"):
-    print(f"stopped at --limit {args.limit}; the counts cover the sessions read up to there")
-  if counts["sessionsSkipped"]:
-    print(counts_table("Sessions left out", counts["sessionsSkipped"]))
+    print(f"stopped at --limit {args.limit}; the counts cover the traces read up to there")
+  if counts["tracesSkipped"]:
+    print(counts_table("Traces left out", counts["tracesSkipped"]))
   if counts["skipped"]:
     print(counts_table("Calls not sent", counts["skipped"]))
   if args.dry_run:
@@ -298,12 +296,20 @@ def build_parser():
   commands = parser.add_subparsers(dest="command", required=True, metavar="command")
 
   stats = commands.add_parser("stats", help="show what a set of traces holds")
-  stats.add_argument("traces", nargs="+", help="a session folder, a traces folder, or any folder above them")
+  stats.add_argument(
+    "traces",
+    nargs="+",
+    help="one trace's folder, a bot's folder of them (training/<bot>), or any folder above",
+  )
   stats.add_argument("--json", action="store_true", help="print the counts as JSON")
   stats.set_defaults(run=run_stats)
 
   export = commands.add_parser("export", help="write a dataset from traces")
-  export.add_argument("traces", nargs="+", help="a session folder, a traces folder, or any folder above them")
+  export.add_argument(
+    "traces",
+    nargs="+",
+    help="one trace's folder, a bot's folder of them (training/<bot>), or any folder above",
+  )
   export.add_argument("--out", required=True, help="the dataset folder to write")
   add_selection_arguments(export)
   add_think_argument(export)
@@ -311,7 +317,7 @@ def build_parser():
     "--val-fraction",
     type=fraction,
     default=0.1,
-    help="share of sessions that go to validation.jsonl; a session is never split (default: 0.1)",
+    help="share of traces that go to validation.jsonl; a trace is never split (default: 0.1)",
   )
   export.add_argument("--seed", type=int, default=0, help="seed of the train/validation split (default: 0)")
   add_scrub_argument(export)
@@ -324,9 +330,7 @@ def build_parser():
   score.set_defaults(run=run_score)
 
   relabel = commands.add_parser("relabel", help="have a teacher answer a student's recorded requests")
-  relabel.add_argument(
-    "traces", nargs="+", help="the student's sessions: a session folder or any folder above"
-  )
+  relabel.add_argument("traces", nargs="+", help="the student's traces: a trace folder or any folder above")
   relabel.add_argument("--out", required=True, help="the dataset file to write")
   add_endpoint_arguments(relabel, "teacher")
   relabel.add_argument(

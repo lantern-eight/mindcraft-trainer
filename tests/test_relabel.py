@@ -5,14 +5,14 @@ import pytest
 from mctrain.cli import main
 from mctrain.export import read_examples
 from stubserver import StubServer, completion
-from tracebuilder import SessionBuilder, simple_session, tool_call
+from tracebuilder import TraceBuilder, simple_trace, tool_call
 
 SID = "20270115-080000-aaaa"
 
 
-def student_session(root, session_id=SID, **options):
-  """A student's session: two steps that worked, then a failed call, a dropped reply and a repeat."""
-  builder = SessionBuilder(root, session_id, model="student-v1", **options)
+def student_trace(root, run_id=SID, **options):
+  """A student's trace: two steps that worked, then a failed call, a dropped reply and a repeat."""
+  builder = TraceBuilder(root, run_id, model="student-v1", **options)
   first, second = builder.directive("d1", steps=2, outcome="blocked")
   history = [{"role": "user", "content": "Craft a torch."}]
   failed = builder.call(messages=history, status="error", ctx={"directiveId": "d2", "step": 1})
@@ -53,7 +53,7 @@ def run(tmp_path, stub, *extra, out="teacher.jsonl"):
 
 
 def test_relabel_refuses_until_the_user_states_the_teachers_terms_allow_it(tmp_path, capsys):
-  student_session(tmp_path / "traces")
+  student_trace(tmp_path / "traces")
   with StubServer(teacher) as stub:
     assert run(tmp_path, stub) == 2
   refusal = capsys.readouterr().err
@@ -63,7 +63,7 @@ def test_relabel_refuses_until_the_user_states_the_teachers_terms_allow_it(tmp_p
 
 
 def test_relabel_sends_each_student_request_and_writes_the_teachers_reply(tmp_path, capsys):
-  calls = student_session(tmp_path / "traces")
+  calls = student_trace(tmp_path / "traces")
   with StubServer(teacher) as stub:
     assert run(tmp_path, stub, "--teacher-terms-allow-training") == 0
   examples = read_examples(tmp_path / "teacher.jsonl")
@@ -88,7 +88,7 @@ def test_relabel_sends_each_student_request_and_writes_the_teachers_reply(tmp_pa
     "arguments": '{"type":"oak_log","num":2}',
   }
   assert second["meta"] == {
-    "sessionId": SID,
+    "runId": SID,
     "callId": calls["second"],
     "role": "task",
     "kind": "tools",
@@ -111,7 +111,7 @@ def test_relabel_sends_each_student_request_and_writes_the_teachers_reply(tmp_pa
 
 
 def test_teacher_answers_that_cannot_be_examples_are_counted(tmp_path, capsys):
-  simple_session(tmp_path / "traces", SID, steps=5)
+  simple_trace(tmp_path / "traces", SID, steps=5)
   answers = iter(
     [
       completion("", [("collectBlocks", '{"type": ')]),
@@ -144,9 +144,9 @@ def test_teacher_answers_that_cannot_be_examples_are_counted(tmp_path, capsys):
   assert example["messages"][-1] == {"role": "assistant", "content": "I would collect logs."}
 
 
-def test_relabel_keeps_the_session_rules_of_export(tmp_path, capsys):
-  student_session(tmp_path / "traces", training_use="not_allowed")
-  broken = SessionBuilder(tmp_path / "traces", "20270116-080000-bbbb")
+def test_relabel_keeps_the_trace_rules_of_export(tmp_path, capsys):
+  student_trace(tmp_path / "traces", training_use="not_allowed")
+  broken = TraceBuilder(tmp_path / "traces", "20270116-080000-bbbb")
   broken.directive("d1")
   broken.scenario("error")
   broken.write()
@@ -157,7 +157,7 @@ def test_relabel_keeps_the_session_rules_of_export(tmp_path, capsys):
     assert "training_use_not_allowed" in printed and "scenario_error" in printed
 
     extra = [
-      "--include-sessions-not-allowed-for-training",
+      "--include-traces-not-allowed-for-training",
       "--overwrite",
       "--roles",
       "brain",
@@ -170,7 +170,7 @@ def test_relabel_keeps_the_session_rules_of_export(tmp_path, capsys):
 
 
 def test_relabel_can_stop_and_continue(tmp_path, capsys):
-  student_session(tmp_path / "traces")
+  student_trace(tmp_path / "traces")
   with StubServer(teacher) as stub:
     assert run(tmp_path, stub, "--teacher-terms-allow-training", "--limit", "1") == 0
     assert "stopped at --limit 1" in capsys.readouterr().out
@@ -182,7 +182,7 @@ def test_relabel_can_stop_and_continue(tmp_path, capsys):
 
 
 def test_a_dry_run_counts_without_sending(tmp_path, capsys):
-  student_session(tmp_path / "traces")
+  student_trace(tmp_path / "traces")
   with StubServer(teacher) as stub:
     assert run(tmp_path, stub, "--dry-run") == 0
     assert stub.requests == []
@@ -191,7 +191,7 @@ def test_a_dry_run_counts_without_sending(tmp_path, capsys):
 
 
 def test_relabeled_examples_can_be_scrubbed(tmp_path, capsys):
-  student_session(tmp_path / "traces", bot="Pebble", players=["Juniper"])
+  student_trace(tmp_path / "traces", bot="Pebble", players=["Juniper"])
   with StubServer(
     lambda body: completion("Coming, Juniper.", [("taskDone", {"summary": "Pebble met Juniper."})])
   ) as stub:

@@ -3,8 +3,8 @@ import json
 from mctrain.export import collect_examples
 from mctrain.scrub import Scrubber, looks_like_key
 from mctrain.selection import Selection
-from mctrain.traces import find_sessions
-from tracebuilder import SessionBuilder, tool_call
+from mctrain.traces import find_traces
+from tracebuilder import TraceBuilder, tool_call
 
 
 def test_names_become_stable_placeholders():
@@ -62,7 +62,7 @@ def test_ordinary_game_text_is_left_alone():
 
 
 def test_an_exported_example_is_scrubbed_everywhere(tmp_path):
-  builder = SessionBuilder(tmp_path, "20270115-080000-aaaa", bot="Pebble", players=["Juniper"])
+  builder = TraceBuilder(tmp_path, "20270115-080000-aaaa", bot="Pebble", players=["Juniper"])
   call = tool_call("call-1", "taskDone", {"summary": "Told\nJuniper where\tPebble is: 203.0.113.7"})
   earlier = tool_call("call-0", "collectBlocks", {"type": "oak_log", "num": 2})
   builder.call(
@@ -92,7 +92,7 @@ def test_an_exported_example_is_scrubbed_everywhere(tmp_path):
     model="/home/juniper/models/tiny.gguf",
   )
   builder.write()
-  [(_, example)] = list(collect_examples(find_sessions([tmp_path]), Selection(outcomes=()), scrub=True))
+  [(_, example)] = list(collect_examples(find_traces([tmp_path]), Selection(outcomes=()), scrub=True))
   text = json.dumps(example)
 
   assert "Juniper" not in text and "juniper" not in text and "Pebble" not in text and "pebble" not in text
@@ -107,4 +107,4 @@ def test_an_exported_example_is_scrubbed_everywhere(tmp_path):
   }
   assert example["meta"]["model"] == "[path]"
   assert example["meta"]["scrubbed"] is True
-  assert example["meta"]["sessionId"] == "20270115-080000-aaaa"
+  assert example["meta"]["runId"] == "20270115-080000-aaaa"

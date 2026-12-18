@@ -1,6 +1,6 @@
-"""Builds made-up session folders in the training-trace format, for tests.
+"""Builds made-up trace folders in the training-trace format, for tests.
 
-Nothing here comes from a recorded session: the names, the chat and the tools are invented.
+Nothing here comes from a recorded trace: the names, the chat and the tools are invented.
 """
 
 import hashlib
@@ -86,21 +86,21 @@ def assistant_turn(content, calls):
   return turn
 
 
-class SessionBuilder:
-  """Collects one session's records and writes its folder."""
+class TraceBuilder:
+  """Collects one trace's records and writes its folder."""
 
   def __init__(
     self,
     root,
-    session_id,
+    run_id,
     bot="Pebble",
     players=("Juniper",),
     training_use="allowed",
     model="tiny-open-model",
     provider="ollama",
   ):
-    self.dir = Path(root) / session_id
-    self.session_id = session_id
+    self.dir = Path(root) / run_id
+    self.run_id = run_id
     self.bot = bot
     self.model = model
     self.provider = provider
@@ -113,7 +113,7 @@ class SessionBuilder:
     self.raw_tail = {}
     self.manifest = {
       "schema": 1,
-      "sessionId": session_id,
+      "runId": run_id,
       "botName": bot,
       "startedAt": "2027-01-15T08:00:00.000Z",
       "endedAt": "2027-01-15T08:10:00.000Z",
@@ -134,7 +134,7 @@ class SessionBuilder:
       "mode": {"brain": True, "rp": False, "functionCalling": True},
       "truncated": False,
     }
-    self.event("session_start")
+    self.event("run_start")
 
   def tick(self):
     self.ts += 1000
@@ -209,11 +209,11 @@ class SessionBuilder:
   def label(self, target, rating, by="human"):
     self.labels.append({"ts": self.tick(), "target": target, "rating": rating, "by": by})
 
-  def scenario(self, verdict, run_id="run-1", scenario_id="craft-table"):
+  def scenario(self, verdict, play_id="play-1", scenario_id="craft-table"):
     self.scenario_record = {
       "schema": 1,
       "scenarioId": scenario_id,
-      "runId": run_id,
+      "playId": play_id,
       "seed": 7,
       "verdict": verdict,
       "checks": [{"name": "has_table", "passed": verdict == "pass"}],
@@ -258,8 +258,8 @@ class SessionBuilder:
     return made
 
   def write(self):
-    """Writes the session's folder and returns its path."""
-    self.event("session_end", reason="Stopped.")
+    """Writes the trace's folder and returns its path."""
+    self.event("run_end", reason="Stopped.")
     (self.dir / "blobs").mkdir(parents=True, exist_ok=True)
     manifest = {**self.manifest, "calls": len(self.calls), "events": len(self.events), "decisions": 0}
     (self.dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -278,9 +278,9 @@ class SessionBuilder:
     return self.dir
 
 
-def simple_session(root, session_id, outcome="done", steps=2, **options):
-  """One session with one directive, written. Returns the builder."""
-  builder = SessionBuilder(root, session_id, **options)
-  builder.directive("d-" + session_id[-4:], steps=steps, outcome=outcome)
+def simple_trace(root, run_id, outcome="done", steps=2, **options):
+  """One trace with one directive, written. Returns the builder."""
+  builder = TraceBuilder(root, run_id, **options)
+  builder.directive("d-" + run_id[-4:], steps=steps, outcome=outcome)
   builder.write()
   return builder

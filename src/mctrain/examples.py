@@ -84,14 +84,14 @@ def _clean_tool_call(tool_call):
   }
 
 
-def request_of(session, call):
+def request_of(trace, call):
   """The request of a call as `(messages, tools, images)`: what to send to ask the same question again.
 
   `images` is how many pictures were replaced by a marker.
   """
   try:
-    system = session.text(call["system"]) if call.get("system") else ""
-    tools = session.json(call["tools"]) if call.get("tools") else []
+    system = trace.text(call["system"]) if call.get("system") else ""
+    tools = trace.json(call["tools"]) if call.get("tools") else []
   except BlobNameError:
     raise ExampleError("bad_blob_name") from None
   if system is None:
@@ -139,9 +139,9 @@ def assistant_message(content, tool_calls, reasoning=None, think="keep"):
   return message
 
 
-def build_example(session, call, facts, think="keep"):
+def build_example(trace, call, facts, think="keep"):
   """One example from one call. Raises ExampleError when the call's request cannot be put together."""
-  messages, tools, images = request_of(session, call)
+  messages, tools, images = request_of(trace, call)
   reply = call.get("reply") or {}
   content = reply.get("content") if isinstance(reply.get("content"), str) else ""
   tool_calls = [tool_call for tool_call in reply.get("toolCalls") or [] if isinstance(tool_call, dict)]
@@ -150,7 +150,7 @@ def build_example(session, call, facts, think="keep"):
   reasoning = reply.get("reasoning") if isinstance(reply.get("reasoning"), str) else None
   messages.append(assistant_message(content, tool_calls, reasoning, think))
 
-  meta = base_meta(session, call)
+  meta = base_meta(trace, call)
   meta["outcome"] = facts.outcome_of(call)
   if THINK_END in content or reasoning:
     meta["think"] = "stripped" if think == "strip" else "kept"
@@ -159,10 +159,10 @@ def build_example(session, call, facts, think="keep"):
   return {"messages": messages, "tools": tools, "meta": meta}
 
 
-def base_meta(session, call):
-  """Where an example came from: the session, the call, and the model that was asked."""
+def base_meta(trace, call):
+  """Where an example came from: the trace, the call, and the model that was asked."""
   meta = {
-    "sessionId": session.session_id,
+    "runId": trace.run_id,
     "callId": call.get("callId"),
     "role": call.get("role"),
     "kind": call.get("kind"),
@@ -171,9 +171,9 @@ def base_meta(session, call):
   }
   if call.get("servedModel"):
     meta["servedModel"] = call["servedModel"]
-  meta["trainingUse"] = session.training_use
-  if session.training_use != "allowed":
-    # The session was taken by an explicit override. Its replies carry no permission to be trained on.
+  meta["trainingUse"] = trace.training_use
+  if trace.training_use != "allowed":
+    # The trace was taken by an explicit override. Its replies carry no permission to be trained on.
     meta["trainingUseOverridden"] = True
   if isinstance(call.get("ctx"), dict):
     meta["ctx"] = call["ctx"]

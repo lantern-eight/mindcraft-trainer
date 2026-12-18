@@ -12,26 +12,26 @@ from pathlib import Path
 from . import __version__
 from .examples import ExampleError, build_example, dumps
 from .scrub import Scrubber
-from .selection import SessionFacts, is_selected, session_skip_reason
-from .traces import Session, find_sessions
+from .selection import TraceFacts, is_selected, trace_skip_reason
+from .traces import Trace, find_traces
 
 
-def split_key(session):
-  """What a session is assigned to a split by: its scenario run when it has one, or else its own ID.
+def split_key(trace):
+  """What a trace is assigned to a split by: the playing of a scenario it is part of, or else its own ID.
 
-  Bots that played one run together saw the same game, so their sessions stay on one side of the split.
+  Bots that played a scenario together saw the same game, so their traces stay on one side of the split.
   """
-  run_id = (session.scenario or {}).get("runId") or ((session.manifest or {}).get("scenario") or {}).get(
-    "runId"
+  play_id = (trace.scenario or {}).get("playId") or ((trace.manifest or {}).get("scenario") or {}).get(
+    "playId"
   )
-  return f"run:{run_id}" if run_id else f"session:{session.session_id}"
+  return f"play:{play_id}" if play_id else f"trace:{trace.run_id}"
 
 
 def split_of(key, seed, validation_fraction):
   """`train` or `validation` for a split key.
 
-  The answer depends only on the key, the seed and the fraction: adding sessions to a later export never
-  moves an earlier session from one split to the other.
+  The answer depends only on the key, the seed and the fraction: adding traces to a later export never
+  moves an earlier trace from one split to the other.
   """
   if validation_fraction <= 0:
     return "train"
@@ -39,23 +39,23 @@ def split_of(key, seed, validation_fraction):
   return "validation" if int.from_bytes(digest[:8], "big") / 2**64 < validation_fraction else "train"
 
 
-def collect_examples(session_dirs, selection, think="keep", scrub=False, counts=None):
-  """Yields `(session, example)` for every call that passes the selection, session by session.
+def collect_examples(trace_dirs, selection, think="keep", scrub=False, counts=None):
+  """Yields `(trace, example)` for every call that passes the selection, trace by trace.
 
-  `counts` is filled in with what was seen and why calls and sessions were left out.
+  `counts` is filled in with what was seen and why calls and traces were left out.
   """
   counts = counts if counts is not None else new_counts()
-  for directory in session_dirs:
-    session = Session(directory)
-    counts["sessions"]["found"] += 1
-    reason = session_skip_reason(session, selection)
+  for directory in trace_dirs:
+    trace = Trace(directory)
+    counts["traces"]["found"] += 1
+    reason = trace_skip_reason(trace, selection)
     if reason:
-      _add(counts["sessions"]["skipped"], reason)
+      _add(counts["traces"]["skipped"], reason)
       continue
-    counts["sessions"]["used"] += 1
-    facts = SessionFacts(session)
-    scrubber = Scrubber.for_session(session) if scrub else None
-    for call in session.calls:
+    counts["traces"]["used"] += 1
+    facts = TraceFacts(trace)
+    scrubber = Scrubber.for_trace(trace) if scrub else None
+    for call in trace.calls:
       counts["calls"]["seen"] += 1
       if not is_selected(call, selection):
         continue
@@ -63,7 +63,7 @@ def collect_examples(session_dirs, selection, think="keep", scrub=False, counts=
       reason = facts.drop_reason(call, selection)
       if not reason:
         try:
-          example = build_example(session, call, facts, think)
+          example = build_example(trace, call, facts, think)
         except ExampleError as error:
           reason = error.reason
       if reason:
@@ -73,7 +73,7 @@ def collect_examples(session_dirs, selection, think="keep", scrub=False, counts=
       _add(counts["byRole"], str(call.get("role")))
       if scrubber:
         example = scrubber.example(example)
-      yield session, example
+      yield trace, example
     if scrubber:
       for kind, count in scrubber.counts.items():
         counts["scrubbed"][kind] = counts["scrubbed"].get(kind, 0) + count
@@ -81,7 +81,7 @@ def collect_examples(session_dirs, selection, think="keep", scrub=False, counts=
 
 def new_counts():
   return {
-    "sessions": {"found": 0, "used": 0, "skipped": {}},
+    "traces": {"found": 0, "used": 0, "skipped": {}},
     "calls": {"seen": 0, "selected": 0, "kept": 0, "dropped": {}},
     "byRole": {},
     "scrubbed": {},
@@ -97,23 +97,23 @@ def write_jsonl_line(handle, value):
 
 
 def export(paths, out_dir, selection, think="keep", scrub=False, validation_fraction=0.1, seed=0):
-  """Writes a dataset folder from the sessions at or under `paths` and returns the report."""
+  """Writes a dataset folder from the traces at or under `paths` and returns the report."""
   out_dir = Path(out_dir)
   out_dir.mkdir(parents=True, exist_ok=True)
   counts = new_counts()
   examples = {"train": 0, "validation": 0}
-  sessions = {"train": set(), "validation": set()}
+  traces = {"train": set(), "validation": set()}
   files = {"train": out_dir / "train.jsonl", "validation": out_dir / "validation.jsonl"}
   with (
     files["train"].open("w", encoding="utf-8") as train,
     files["validation"].open("w", encoding="utf-8") as val,
   ):
     handles = {"train": train, "validation": val}
-    for session, example in collect_examples(find_sessions(paths), selection, think, scrub, counts):
-      split = split_of(split_key(session), seed, validation_fraction)
+    for trace, example in collect_examples(find_traces(paths), selection, think, scrub, counts):
+      split = split_of(split_key(trace), seed, validation_fraction)
       write_jsonl_line(handles[split], example)
       examples[split] += 1
-      sessions[split].add(session.session_id)
+      traces[split].add(trace.run_id)
 
   report = {
     "mctrain": __version__,
@@ -131,7 +131,7 @@ def export(paths, out_dir, selection, think="keep", scrub=False, validation_frac
     },
     **counts,
     "examples": examples,
-    "splitSessions": {split: len(ids) for split, ids in sessions.items()},
+    "splitTraces": {split: len(ids) for split, ids in traces.items()},
   }
   if not scrub:
     del report["scrubbed"]

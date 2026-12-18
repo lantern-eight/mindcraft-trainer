@@ -5,21 +5,21 @@ import pytest
 from mctrain.cli import main
 from mctrain.examples import ExampleError, build_example, request_of, strip_think
 from mctrain.export import collect_examples, export, new_counts, read_examples, split_key, split_of
-from mctrain.selection import Selection, SessionFacts, rating_kind
-from mctrain.traces import Session, find_sessions
-from tracebuilder import TOOLS, SessionBuilder, simple_session, tool_call
+from mctrain.selection import Selection, TraceFacts, rating_kind
+from mctrain.traces import Trace, find_traces
+from tracebuilder import TOOLS, TraceBuilder, simple_trace, tool_call
 
 SID = "20270115-080000-aaaa"
 
 
 def examples_of(root, selection=None, **options):
   counts = new_counts()
-  found = list(collect_examples(find_sessions([root]), selection or Selection(), counts=counts, **options))
-  return [example for _session, example in found], counts
+  found = list(collect_examples(find_traces([root]), selection or Selection(), counts=counts, **options))
+  return [example for _trace, example in found], counts
 
 
 def test_an_example_is_the_request_as_sent_then_the_reply(tmp_path):
-  builder = SessionBuilder(tmp_path, SID)
+  builder = TraceBuilder(tmp_path, SID)
   builder.directive("d1", steps=2)
   builder.write()
   examples, counts = examples_of(tmp_path)
@@ -49,7 +49,7 @@ def test_an_example_is_the_request_as_sent_then_the_reply(tmp_path):
   }
   assert second["tools"] == TOOLS
   assert second["meta"] == {
-    "sessionId": SID,
+    "runId": SID,
     "callId": "c3",
     "role": "task",
     "kind": "tools",
@@ -65,7 +65,7 @@ def test_an_example_is_the_request_as_sent_then_the_reply(tmp_path):
 
 
 def test_a_call_without_a_fresh_block_or_tools_still_makes_an_example(tmp_path):
-  builder = SessionBuilder(tmp_path, SID)
+  builder = TraceBuilder(tmp_path, SID)
   builder.call(role="rp", tools=None, fresh=None, reply={"content": "Hello there.", "toolCalls": []})
   builder.write()
   examples, _ = examples_of(tmp_path, Selection(roles=("rp",), outcomes=()))
@@ -75,11 +75,11 @@ def test_a_call_without_a_fresh_block_or_tools_still_makes_an_example(tmp_path):
   assert examples[0]["tools"] == []
 
 
-def test_sessions_not_allowed_for_training_are_left_out_unless_overridden(tmp_path):
-  simple_session(tmp_path, SID, training_use="not_allowed")
+def test_traces_not_allowed_for_training_are_left_out_unless_overridden(tmp_path):
+  simple_trace(tmp_path, SID, training_use="not_allowed")
   examples, counts = examples_of(tmp_path)
   assert examples == []
-  assert counts["sessions"] == {"found": 1, "used": 0, "skipped": {"training_use_not_allowed": 1}}
+  assert counts["traces"] == {"found": 1, "used": 0, "skipped": {"training_use_not_allowed": 1}}
 
   examples, _ = examples_of(tmp_path, Selection(include_not_allowed=True))
   assert len(examples) == 2
@@ -88,7 +88,7 @@ def test_sessions_not_allowed_for_training_are_left_out_unless_overridden(tmp_pa
 
 
 def test_calls_that_failed_or_were_dropped_are_never_examples(tmp_path):
-  builder = SessionBuilder(tmp_path, SID)
+  builder = TraceBuilder(tmp_path, SID)
   kept, dropped = builder.directive("d1", steps=2)
   builder.event("reply_dropped", callId=dropped, reason="interrupted")
   builder.call(status="error", ctx={"directiveId": "d1", "step": 3})
@@ -109,7 +109,7 @@ def test_calls_that_failed_or_were_dropped_are_never_examples(tmp_path):
 
 
 def test_the_outcome_filter_takes_done_directives_or_passed_scenarios(tmp_path):
-  builder = SessionBuilder(tmp_path, SID)
+  builder = TraceBuilder(tmp_path, SID)
   done = builder.directive("d1", steps=2, outcome="done")
   builder.directive("d2", steps=2, outcome="blocked")
   builder.directive("d3", steps=1, outcome="stopped")
@@ -136,7 +136,7 @@ def test_the_outcome_filter_takes_done_directives_or_passed_scenarios(tmp_path):
 
 
 def test_a_scenario_whose_harness_broke_is_never_used(tmp_path):
-  builder = SessionBuilder(tmp_path, SID)
+  builder = TraceBuilder(tmp_path, SID)
   builder.directive("d1")
   builder.scenario("error")
   builder.write()
@@ -144,11 +144,11 @@ def test_a_scenario_whose_harness_broke_is_never_used(tmp_path):
   for selection in (Selection(), Selection(outcomes=()), Selection(include_not_allowed=True, outcomes=())):
     examples, counts = examples_of(tmp_path, selection)
     assert examples == []
-    assert counts["sessions"]["skipped"] == {"scenario_error": 1}
+    assert counts["traces"]["skipped"] == {"scenario_error": 1}
 
 
 def test_labels_choose_and_veto(tmp_path):
-  builder = SessionBuilder(tmp_path, SID)
+  builder = TraceBuilder(tmp_path, SID)
   first, second = builder.directive("d1", steps=2, outcome="blocked")
   third, fourth = builder.directive("d2", steps=2, outcome="done")
   builder.label({"callId": first}, "up")
@@ -168,25 +168,25 @@ def test_labels_choose_and_veto(tmp_path):
 
 
 def test_a_later_label_and_a_closer_label_win(tmp_path):
-  builder = SessionBuilder(tmp_path, SID)
+  builder = TraceBuilder(tmp_path, SID)
   first, second = builder.directive("d1", steps=2, outcome="blocked")
-  builder.label({"session": True}, "up")
+  builder.label({"run": True}, "up")
   builder.label({"callId": first}, "down")
   builder.label({"callId": first}, 4)
   builder.label({"toolCallId": "call-d1-2"}, 1)
-  session = Session(builder.write())
-  facts = SessionFacts(session)
-  calls = {call["callId"]: call for call in session.calls}
+  trace = Trace(builder.write())
+  facts = TraceFacts(trace)
+  calls = {call["callId"]: call for call in trace.calls}
 
   assert facts.label_of(calls[first])[0]["rating"] == 4
-  assert facts.label_of(calls[second]) == (session.labels[3], "call")
-  assert facts.label_of(calls["c1"]) == (session.labels[0], "session")
+  assert facts.label_of(calls[second]) == (trace.labels[3], "call")
+  assert facts.label_of(calls["c1"]) == (trace.labels[0], "run")
   assert rating_kind(4) == "good" and rating_kind(3) is None and rating_kind(2) == "bad"
   assert rating_kind(3, min_rating=3) == "good" and rating_kind(True) is None and rating_kind("meh") is None
 
 
 def test_calls_whose_tools_all_failed_can_be_dropped(tmp_path):
-  builder = SessionBuilder(tmp_path, SID)
+  builder = TraceBuilder(tmp_path, SID)
   history = [{"role": "user", "content": "Make planks."}]
   failed = builder.call(
     messages=history,
@@ -225,7 +225,7 @@ def test_calls_whose_tools_all_failed_can_be_dropped(tmp_path):
 
 
 def test_think_text_is_kept_or_stripped(tmp_path):
-  builder = SessionBuilder(tmp_path, SID)
+  builder = TraceBuilder(tmp_path, SID)
   builder.call(
     reply={
       "content": "<think>\nLogs first.\n</think>\n\nGetting logs.",
@@ -249,7 +249,7 @@ def test_think_text_is_kept_or_stripped(tmp_path):
 
 
 def test_turns_keep_only_fields_an_example_needs_and_pictures_become_markers(tmp_path):
-  builder = SessionBuilder(tmp_path, SID)
+  builder = TraceBuilder(tmp_path, SID)
   picture = builder.blob(b"\x89PNG not really", "png")
   builder.call(
     messages=[
@@ -270,8 +270,8 @@ def test_turns_keep_only_fields_an_example_needs_and_pictures_become_markers(tmp
       {"role": "user", "content": [{"type": "image", "omitted": True}]},
     ],
   )
-  session = Session(builder.write())
-  messages, _tools, images = request_of(session, session.calls[0])
+  trace = Trace(builder.write())
+  messages, _tools, images = request_of(trace, trace.calls[0])
 
   assert images == 2
   assert messages[1] == {"role": "user", "content": "What is this?\n[image]"}
@@ -284,85 +284,81 @@ def test_turns_keep_only_fields_an_example_needs_and_pictures_become_markers(tmp
   }
   assert messages[3] == {"role": "tool", "content": "ok", "name": "taskDone", "tool_call_id": "t0"}
   assert messages[4] == {"role": "user", "content": "[image]"}
-  example = build_example(session, session.calls[0], SessionFacts(session))
+  example = build_example(trace, trace.calls[0], TraceFacts(trace))
   assert example["meta"]["images"] == 2
 
 
 def test_a_call_whose_blob_is_missing_or_misnamed_is_counted_not_fatal(tmp_path):
-  builder = SessionBuilder(tmp_path, SID)
+  builder = TraceBuilder(tmp_path, SID)
   builder.call()
   builder.call(system="Another prompt.")
   builder.call()
   builder.calls[0]["tools"] = "../../manifest.json"
   directory = builder.write()
   (directory / "blobs" / builder.calls[1]["system"]).unlink()
-  session = Session(directory)
+  trace = Trace(directory)
 
   with pytest.raises(ExampleError):
-    request_of(session, session.calls[0])
+    request_of(trace, trace.calls[0])
   examples, counts = examples_of(tmp_path, Selection(outcomes=()))
   assert len(examples) == 1
   assert counts["calls"]["dropped"] == {"bad_blob_name": 1, "missing_system_blob": 1}
 
 
-def test_the_split_is_by_session_and_repeatable(tmp_path):
+def test_the_split_is_by_trace_and_repeatable(tmp_path):
   ids = [f"202701{day:02d}-080000-{day:04x}" for day in range(1, 31)]
-  for session_id in ids:
-    simple_session(tmp_path / "traces", session_id)
+  for run_id in ids:
+    simple_trace(tmp_path / "traces", run_id)
   report = export([tmp_path / "traces"], tmp_path / "a", Selection(), validation_fraction=0.3, seed=1)
   export([tmp_path / "traces"], tmp_path / "b", Selection(), validation_fraction=0.3, seed=1)
   export([tmp_path / "traces"], tmp_path / "c", Selection(), validation_fraction=0.3, seed=2)
 
   train = read_examples(tmp_path / "a" / "train.jsonl")
   validation = read_examples(tmp_path / "a" / "validation.jsonl")
-  train_ids = {example["meta"]["sessionId"] for example in train}
-  validation_ids = {example["meta"]["sessionId"] for example in validation}
+  train_ids = {example["meta"]["runId"] for example in train}
+  validation_ids = {example["meta"]["runId"] for example in validation}
   assert train_ids and validation_ids and not train_ids & validation_ids
   assert train_ids | validation_ids == set(ids)
   assert report["examples"] == {"train": len(train), "validation": len(validation)}
-  assert report["splitSessions"] == {"train": len(train_ids), "validation": len(validation_ids)}
+  assert report["splitTraces"] == {"train": len(train_ids), "validation": len(validation_ids)}
   for name in ("train.jsonl", "validation.jsonl"):
     assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes()
   assert (tmp_path / "a" / "train.jsonl").read_bytes() != (tmp_path / "c" / "train.jsonl").read_bytes()
 
-  # A session keeps its side when more sessions are exported with it.
-  assert all(split_of(f"session:{i}", 1, 0.3) == "validation" for i in validation_ids)
-  assert split_of("session:x", 1, 0) == "train"
+  # A trace keeps its side when more traces are exported with it.
+  assert all(split_of(f"trace:{i}", 1, 0.3) == "validation" for i in validation_ids)
+  assert split_of("trace:x", 1, 0) == "train"
 
 
-def test_bots_of_one_scenario_run_share_a_split(tmp_path):
-  sessions = []
+def test_bots_that_played_a_scenario_together_share_a_split(tmp_path):
+  traces = []
   for index, bot in enumerate(("Pebble", "Moss")):
-    builder = SessionBuilder(tmp_path, f"20270115-08000{index}-aaa{index}", bot=bot)
+    builder = TraceBuilder(tmp_path, f"20270115-08000{index}-aaa{index}", bot=bot)
     builder.directive("d1")
-    builder.scenario("pass", run_id="run-42")
-    sessions.append(Session(builder.write()))
-  assert split_key(sessions[0]) == split_key(sessions[1]) == "run:run-42"
-  assert (
-    split_key(Session(simple_session(tmp_path, "20270116-080000-bbbb").dir)) == "session:20270116-080000-bbbb"
-  )
+    builder.scenario("pass", play_id="play-42")
+    traces.append(Trace(builder.write()))
+  assert split_key(traces[0]) == split_key(traces[1]) == "play:play-42"
+  assert split_key(Trace(simple_trace(tmp_path, "20270116-080000-bbbb").dir)) == "trace:20270116-080000-bbbb"
 
 
 def test_the_export_command_writes_a_dataset_and_a_report(tmp_path, capsys):
-  simple_session(tmp_path / "traces", SID)
-  simple_session(tmp_path / "traces", "20270116-080000-bbbb", training_use="not_allowed")
+  simple_trace(tmp_path / "traces", SID)
+  simple_trace(tmp_path / "traces", "20270116-080000-bbbb", training_use="not_allowed")
   out = tmp_path / "dataset"
 
   assert main(["export", str(tmp_path / "traces"), "--out", str(out), "--val-fraction", "0"]) == 0
   printed = capsys.readouterr().out
-  assert "training_use_not_allowed" in printed and "train: 2 examples from 1 sessions" in printed
+  assert "training_use_not_allowed" in printed and "train: 2 examples from 1 traces" in printed
   report = json.loads((out / "export.json").read_text())
   assert report["options"]["includeNotAllowed"] is False
-  assert report["sessions"] == {"found": 2, "used": 1, "skipped": {"training_use_not_allowed": 1}}
+  assert report["traces"] == {"found": 2, "used": 1, "skipped": {"training_use_not_allowed": 1}}
   assert "scrubbed" not in report
   assert len(read_examples(out / "train.jsonl")) == 2
   assert (out / "validation.jsonl").read_text() == ""
 
   args = ["export", str(tmp_path / "traces"), "--out", str(out), "--val-fraction", "0"]
   assert (
-    main(
-      [*args, "--include-sessions-not-allowed-for-training", "--roles", "task,brain", "--no-outcome-filter"]
-    )
+    main([*args, "--include-traces-not-allowed-for-training", "--roles", "task,brain", "--no-outcome-filter"])
     == 0
   )
   examples = read_examples(out / "train.jsonl")

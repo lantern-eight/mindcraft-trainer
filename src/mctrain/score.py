@@ -200,7 +200,7 @@ def score(client, dataset_path, limit=None, workers=1, progress=None):
   results = []
   for example, answer in zip(examples, ask_all(client, requests, workers), strict=True):
     meta = example.get("meta") or {}
-    result = {key: meta[key] for key in ("sessionId", "callId", "role") if key in meta}
+    result = {key: meta[key] for key in ("runId", "callId", "role") if key in meta}
     if isinstance(answer, EndpointError):
       result["error"] = str(answer)
     else:

@@ -6,7 +6,7 @@ from mctrain.export import export
 from mctrain.score import argument_problems, compare, same_value, score
 from mctrain.selection import Selection
 from stubserver import StubServer, completion
-from tracebuilder import TOOLS, SessionBuilder, tool_call
+from tracebuilder import TOOLS, TraceBuilder, tool_call
 
 
 def example_with(calls, content="", tools=TOOLS):
@@ -94,7 +94,7 @@ def test_values_and_schemas():
 
 
 def build_dataset(tmp_path):
-  builder = SessionBuilder(tmp_path / "traces", "20270115-080000-aaaa")
+  builder = TraceBuilder(tmp_path / "traces", "20270115-080000-aaaa")
   builder.directive("d1", steps=3)
   builder.call(
     role="task",

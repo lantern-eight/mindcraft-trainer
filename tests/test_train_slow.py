@@ -8,7 +8,7 @@ import json
 import pytest
 
 from mctrain.cli import main
-from tracebuilder import simple_session
+from tracebuilder import simple_trace
 
 TINY_MODEL = "trl-internal-testing/tiny-Qwen3ForCausalLM"
 
@@ -20,9 +20,9 @@ def test_a_few_steps_on_a_tiny_model_write_a_trained_adapter(tmp_path, capsys):
   from safetensors.torch import load_file
 
   for day in range(1, 9):
-    simple_session(tmp_path / "traces", f"202701{day:02d}-080000-{day:04x}", steps=3)
-  # One session with a conversation far longer than the others, to be dropped rather than cut.
-  simple_session(tmp_path / "traces", "20270120-080000-00ff", steps=40)
+    simple_trace(tmp_path / "traces", f"202701{day:02d}-080000-{day:04x}", steps=3)
+  # One trace with a conversation far longer than the others, to be dropped rather than cut.
+  simple_trace(tmp_path / "traces", "20270120-080000-00ff", steps=40)
   data = tmp_path / "data"
   assert (
     main(["export", str(tmp_path / "traces"), "--out", str(data), "--val-fraction", "0.25", "--seed", "3"])
@@ -98,7 +98,7 @@ def test_the_builtin_chat_template_trains_and_is_saved_with_the_adapter(tmp_path
   pytest.importorskip("torch")
   pytest.importorskip("peft")
   for day in range(1, 4):
-    simple_session(tmp_path / "traces", f"202701{day:02d}-080000-{day:04x}", steps=2)
+    simple_trace(tmp_path / "traces", f"202701{day:02d}-080000-{day:04x}", steps=2)
   data = tmp_path / "data"
   assert main(["export", str(tmp_path / "traces"), "--out", str(data), "--val-fraction", "0"]) == 0
   config = tmp_path / "config.toml"

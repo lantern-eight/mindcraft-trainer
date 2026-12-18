@@ -1,8 +1,8 @@
-"""Which calls of a session may become examples, and what happened around each one.
+"""Which calls of a trace may become examples, and what happened around each one.
 
 A call's line holds the request and the reply. Whether the reply was used, whether its tools worked and how
 the work came out are in other records that name the call: `reply_dropped` and `tool_end` events, the
-`directive_end` of the directive it worked on, the session's `scenario.json`, and `labels.jsonl`.
+`directive_end` of the directive it worked on, the trace's `scenario.json`, and `labels.jsonl`.
 """
 
 from dataclasses import dataclass
@@ -24,7 +24,7 @@ class Selection:
 
   roles: tuple = ("task",)
   kinds: tuple = ("tools",)
-  # Take sessions whose manifest does not say `trainingUse: allowed`. For private experiments only.
+  # Take traces whose manifest does not say `trainingUse: allowed`. For private experiments only.
   include_not_allowed: bool = False
   # Keep only calls that ended `ok` with a reply the game used. Relabeling turns this off: it needs the
   # request, whatever became of the student's reply.
@@ -49,38 +49,38 @@ def rating_kind(rating, min_rating=4):
   return "bad" if rating <= BAD_RATING_MAX else None
 
 
-def session_skip_reason(session, selection):
-  """Why a whole session is left out, or None when it may be used."""
-  if session.manifest is None:
+def trace_skip_reason(trace, selection):
+  """Why a whole trace is left out, or None when it may be used."""
+  if trace.manifest is None:
     return "no_manifest"
   # A harness that broke says nothing about the model. Such a run is never used.
-  if (session.scenario or {}).get("verdict") == "error":
+  if (trace.scenario or {}).get("verdict") == "error":
     return "scenario_error"
-  if session.training_use != "allowed" and not selection.include_not_allowed:
+  if trace.training_use != "allowed" and not selection.include_not_allowed:
     return "training_use_not_allowed"
   return None
 
 
-class SessionFacts:
-  """One session's events, scenario and labels, indexed by the call they are about."""
+class TraceFacts:
+  """One trace's events, scenario and labels, indexed by the call they are about."""
 
-  def __init__(self, session):
-    self.session = session
+  def __init__(self, trace):
+    self.trace = trace
     self.dropped = {}
     self.directive_ends = {}
     self.started_by = {}
     self.tool_ends = {}
     self.labels = {}
 
-    # Tool call IDs come from the provider, and some providers reuse them within a session. An ID names a
+    # Tool call IDs come from the provider, and some providers reuse them within a trace. An ID names a
     # call only when one call made it.
     owners = {}
-    for call in session.calls:
+    for call in trace.calls:
       for tool_call in _tool_calls(call):
         owners.setdefault(tool_call.get("id"), set()).add(call.get("callId"))
     self.tool_call_owner = {tool_id: next(iter(ids)) for tool_id, ids in owners.items() if len(ids) == 1}
 
-    for event in session.events:
+    for event in trace.events:
       kind = event.get("type")
       if kind == "reply_dropped" and event.get("callId"):
         self.dropped.setdefault(event["callId"], event.get("reason") or "")
@@ -93,7 +93,7 @@ class SessionFacts:
         if call_id:
           self.tool_ends.setdefault(call_id, []).append(event)
 
-    for label in session.labels:
+    for label in trace.labels:
       target = label.get("target")
       if not isinstance(target, dict):
         continue
@@ -105,8 +105,8 @@ class SessionFacts:
         key = ("call", owner) if owner else None
       elif target.get("directiveId"):
         key = ("directive", target["directiveId"])
-      elif target.get("session"):
-        key = ("session", None)
+      elif target.get("run"):
+        key = ("run", None)
       else:
         key = None
       if key:
@@ -115,12 +115,12 @@ class SessionFacts:
   def label_of(self, call):
     """The label that decides for a call, as `(label, level)`, or `(None, None)`.
 
-    A label on the call counts before one on its directive, which counts before one on the session. Among
+    A label on the call counts before one on its directive, which counts before one on the trace. Among
     labels at one level the latest wins.
     """
     directive_id = (call.get("ctx") or {}).get("directiveId")
-    for level, key in (("call", call.get("callId")), ("directive", directive_id), ("session", None)):
-      if level != "session" and not key:
+    for level, key in (("call", call.get("callId")), ("directive", directive_id), ("run", None)):
+      if level != "run" and not key:
         continue
       labels = self.labels.get((level, key))
       if labels:
@@ -150,7 +150,7 @@ class SessionFacts:
         {"id": started_id, "outcome": (self.directive_ends.get(started_id) or {}).get("outcome")}
         for started_id in started
       ]
-    scenario = self.session.scenario
+    scenario = self.trace.scenario
     if scenario:
       facts["scenario"] = {"id": scenario.get("scenarioId"), "verdict": scenario.get("verdict")}
     tools = self.tool_statuses(call)
@@ -180,7 +180,7 @@ class SessionFacts:
       directive_id = (call.get("ctx") or {}).get("directiveId")
       passed = {
         "directive-done": (self.directive_ends.get(directive_id) or {}).get("outcome") == "done",
-        "scenario-pass": (self.session.scenario or {}).get("verdict") == "pass",
+        "scenario-pass": (self.trace.scenario or {}).get("verdict") == "pass",
         "label-good": kind == "good",
       }
       if not any(passed[name] for name in selection.outcomes):

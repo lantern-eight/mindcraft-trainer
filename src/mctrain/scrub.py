@@ -1,7 +1,7 @@
 """Takes names and machine details out of examples that will be published.
 
 A trace is raw: it holds the bot's name, players' names, and whatever paths and addresses turned up in chat
-or tool results. Scrubbing replaces the names the session's manifest lists with placeholders and takes out
+or tool results. Scrubbing replaces the names the trace's manifest lists with placeholders and takes out
 text that looks like a home-directory path, an e-mail address, an IP address or an API key.
 
 It is best-effort. A nickname the manifest does not list, a name spelled differently in chat, a street
@@ -60,7 +60,7 @@ def looks_like_key(token):
 
 
 class Scrubber:
-  """Scrubs the text of one session's examples. `counts` adds up what was replaced, by kind."""
+  """Scrubs the text of one trace's examples. `counts` adds up what was replaced, by kind."""
 
   def __init__(self, bot_name=None, players=()):
     self.counts = {"names": 0, "paths": 0, "emails": 0, "ips": 0, "keys": 0}
@@ -80,8 +80,8 @@ class Scrubber:
     self.names = re.compile(rf"(?i)(?<![{WORD}])(?:{alternatives})(?![{WORD}])") if names else None
 
   @classmethod
-  def for_session(cls, session):
-    manifest = session.manifest or {}
+  def for_trace(cls, trace):
+    manifest = trace.manifest or {}
     players = manifest.get("players")
     return cls(manifest.get("botName"), players if isinstance(players, list) else ())
 

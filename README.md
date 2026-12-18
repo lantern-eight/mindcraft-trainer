@@ -2,13 +2,13 @@
 
 Turns the training traces of a Mindcraft agent into datasets and fine-tuned models.
 
-A Mindcraft-CE fork can record a *training trace* of every session: each model request as it was sent, each
-reply as it came back, and what happened in the game around them. This project reads those traces and does
-the rest:
+A Mindcraft-CE fork can record a *training trace* of every run of a bot: each model request as it was sent,
+each reply as it came back, and what happened in the game around them. This project reads those traces and
+does the rest:
 
 | Command | What it does |
 |---|---|
-| `mctrain stats` | Shows what a set of traces holds: sessions, calls, outcomes, tool calls |
+| `mctrain stats` | Shows what a set of traces holds: runs, calls, outcomes, tool calls |
 | `mctrain export` | Writes a dataset of chat examples from traces, filtered by permission and outcome |
 | `mctrain train` | Fine-tunes a LoRA adapter on a dataset (QLoRA on a GPU, plain LoRA on CPU or Apple MPS) |
 | `mctrain score` | Sends held-out requests to any OpenAI-compatible endpoint and compares the replies with the recorded ones |
@@ -38,14 +38,15 @@ Every command is also `python -m mctrain <command>`, and `mctrain <command> --he
 
 ## The traces
 
-Sessions live in `bots/<bot>/training/traces/<sessionId>/` in the agent's folder. Every command that reads
-traces takes one session folder, a `traces` folder, or any folder above them, and finds the sessions under it.
+A trace is the record of one run of a bot. Traces live in `training/<bot>/<runId>/` in the folder the agent is
+run from. Every command that reads traces takes one trace's folder, a bot's folder of them, or any folder
+above, and finds the traces under it.
 
 ```sh
-mctrain stats path/to/bots
+mctrain stats path/to/training
 ```
 
-prints sessions by `trainingUse`, model calls by role and status, directives by outcome, and tool calls by
+prints traces by `trainingUse`, model calls by role and status, directives by outcome, and tool calls by
 name and status. Run it before exporting: it shows why an export will be smaller than the call count.
 
 A trace is raw. It holds chat, player names and positions. Keep traces private; share only an export made
@@ -54,7 +55,7 @@ with `--scrub`, and read it first.
 ## Export
 
 ```sh
-mctrain export path/to/bots --out out/dataset
+mctrain export path/to/training --out out/dataset
 ```
 
 writes `train.jsonl`, `validation.jsonl` and `export.json` (the filters used and what each left out). Each
@@ -69,7 +70,7 @@ line of a `.jsonl` file is one example:
   reply as the final assistant message. Messages keep OpenAI's shape: a tool call is
   `{"id", "type": "function", "function": {"name", "arguments"}}` with `arguments` as a JSON string.
 - `tools` is the tool list that was offered at that call.
-- `meta` says where the example came from: `sessionId`, `callId`, `role`, `kind`, `provider`, `model`,
+- `meta` says where the example came from: `runId`, `callId`, `role`, `kind`, `provider`, `model`,
   `trainingUse`, the call's `ctx`, and `outcome` (how its directive ended, the scenario verdict, the status
   of each of its tool calls, and its label, when there are any).
 
@@ -85,14 +86,14 @@ them.
 |---|---|---|
 | Role | `task` | `--roles task,brain` |
 | Kind of call | `tools` (the native tool path) | `--kinds tools,text` |
-| Permission | The session's manifest must say `trainingUse: allowed` | `--include-sessions-not-allowed-for-training` |
+| Permission | The trace's manifest must say `trainingUse: allowed` | `--include-traces-not-allowed-for-training` |
 | Used reply | The call ended `ok`, has a reply, and no `reply_dropped` event names it | always on |
-| Broken harness | A session whose `scenario.json` verdict is `error` is never used | always on |
-| Outcome | The call's directive ended `done`, or the session's scenario verdict is `pass` | `--outcome`, `--no-outcome-filter` |
+| Broken harness | A trace whose `scenario.json` verdict is `error` is never used | always on |
+| Outcome | The call's directive ended `done`, or the trace's scenario verdict is `pass` | `--outcome`, `--no-outcome-filter` |
 | Failed tools | off | `--drop-failed-tools` |
 
-**Permission.** A session is usable whole or not at all. The agent marks a session `allowed` only when a rule
-in its settings allows every model endpoint that answered in it. `--include-sessions-not-allowed-for-training`
+**Permission.** A trace is usable whole or not at all. The agent marks a trace `allowed` only when a rule
+in its settings allows every model endpoint that answered in it. `--include-traces-not-allowed-for-training`
 overrides that for private experiments; each such example then has `"trainingUseOverridden": true` in its
 `meta`, and `export.json` records the flag. Do not publish such a dataset or train a model you will share on
 it unless you have checked the terms yourself.
@@ -101,10 +102,10 @@ it unless you have checked the terms yourself.
 a call is kept when any of them holds. A directive's `done` is the Task model's own report (it called
 `taskDone`), not a check by the game; a scenario verdict and a label are checks from outside. Labels come from `labels.jsonl`: `up` or a number at or above
 `--min-rating` (default 4) is good, `down` or 2 and below is bad. A label on the call counts before one on
-its directive, which counts before one on the session, and among labels at one level the latest wins. A label
+its directive, which counts before one on the trace, and among labels at one level the latest wins. A label
 on a tool call counts as a label on the call that made it. While outcome filtering is on, a call with a bad
 label is left out even when its directive ended `done`. Only Task calls belong to a directive, so with the
-default outcome a Brain call is kept only in a session whose scenario passed; use `--outcome label-good` or
+default outcome a Brain call is kept only in a trace whose scenario passed; use `--outcome label-good` or
 `--no-outcome-filter` for other roles.
 
 **Failed tools.** `--drop-failed-tools` leaves out a call when every one of its tool calls that ran ended
@@ -117,13 +118,13 @@ the reported reasoning out.
 
 ### The split
 
-A session goes to `train.jsonl` or `validation.jsonl` whole, never call by call: the calls of one session
+A trace goes to `train.jsonl` or `validation.jsonl` whole, never call by call: the calls of one trace
 share most of their context, so splitting by call would put near-copies of training examples in validation.
-Sessions that share a scenario run (`runId`) stay together for the same reason.
+Traces of bots that played a scenario together (they share a `playId`) stay together for the same reason.
 
-The side is a hash of the session's ID and `--seed`, compared with `--val-fraction` (default 0.1). A session
-therefore keeps its side when more sessions are exported later, and a model trained on an earlier export is
-never scored on sessions it saw. With few sessions the validation file can be empty; `--val-fraction 0`
+The side is a hash of the trace's ID and `--seed`, compared with `--val-fraction` (default 0.1). A trace
+therefore keeps its side when more traces are exported later, and a model trained on an earlier export is
+never scored on traces it saw. With few traces the validation file can be empty; `--val-fraction 0`
 turns the split off.
 
 ### Scrubbing
@@ -177,11 +178,11 @@ call depends on the server, and has not been tried.
 
 The defaults aim at a GPU with 10 GB of memory: 4-bit weights, batch size 1 with the gradient added up over
 16 examples, and activation checkpointing. Memory use grows with `data.max_seq_length`, and most of a Task
-request is its tool list. Measured with Qwen3's tokenizer on sessions from the agent's gym: about 4,400
+request is its tool list. Measured with Qwen3's tokenizer on traces from the agent's gym: about 4,400
 tokens when the Brain named the tools the Task may use, and 11,500 to 11,900 when it named none and the Task
 was offered all 88. The default `max_seq_length` of 8192 leaves the second kind out, every one of them, and
 says so. Check the token counts with `--dry-run` first; then raise `max_seq_length` if the memory is there,
-or pick a smaller base model, or export only the sessions with short tool lists.
+or pick a smaller base model, or export only the traces with short tool lists.
 
 | Machine | What happens | Status |
 |---|---|---|
@@ -232,13 +233,13 @@ to compare models cheaply and to catch a model that cannot form tool calls, then
 ## Relabel
 
 ```sh
-mctrain relabel path/to/student/bots --out out/teacher.jsonl \
+mctrain relabel path/to/student/training --out out/teacher.jsonl \
   --url https://teacher.example/v1 --model teacher-model --key-env TEACHER_API_KEY \
   --teacher-terms-allow-training
 ```
 
-A student model that plays reaches situations the teacher's own sessions never show, most of all after its
-own mistakes. `relabel` takes each selected call of the student's sessions, sends the request exactly as it
+A student model that plays reaches situations the teacher's own traces never show, most of all after its
+own mistakes. `relabel` takes each selected call of the student's traces, sends the request exactly as it
 was recorded to a teacher, and writes an example whose final assistant message is the teacher's reply. Train
 on the first dataset plus these, play again, and repeat: that loop is DAgger. `mctrain train --train-file`
 takes one file, so join datasets first (`cat a.jsonl b.jsonl > both.jsonl`).
@@ -248,12 +249,12 @@ takes one file, so join datasets first (`cat a.jsonl b.jsonl > both.jsonl`).
   without sending anything. Several hosted APIs do not allow it.
 - Every state the student reached is relabeled, whatever became of the student's own reply (an error, a
   dropped reply, a failed directive). There is no outcome filter. A request that repeats an earlier one of
-  the same session is sent once.
-- The student's sessions follow the same permission rule as export, because the student's earlier replies are
+  the same trace is sent once.
+- The student's traces follow the same permission rule as export, because the student's earlier replies are
   part of each request.
 - A teacher reply is not used when a tool call in it is malformed, when it calls a tool that was not offered,
   when it is empty, or when it calls no tool although tools were offered (`--keep-text-replies` keeps those).
-- `meta` names the session and call that were relabeled, and `meta.relabel` the teacher, the student's model
+- `meta` names the trace and call that were relabeled, and `meta.relabel` the teacher, the student's model
   and the student's status. `meta.model` is the teacher, since it wrote the final message.
 - `--dry-run` counts the requests without sending any. `--resume` continues a file, skipping the calls
   it already holds. `--scrub` and `--think` work as in export.
@@ -373,37 +374,37 @@ or for Ollama:
 ```
 
 The agent's `docs/agent-system.md` describes `brain_model`, `task_model` and `rp_model`. To have the new
-model's own sessions marked `trainingUse: allowed`, which `export` and `relabel` ask for, add a rule for it
+model's own traces marked `trainingUse: allowed`, which `export` and `relabel` ask for, add a rule for it
 to `training.rules` in the agent's settings, as `docs/training-traces.md` describes.
 
 ## What has and has not been run
 
 Run for real while writing this version, all on one Linux machine with no GPU:
 
-- The reader, `stats` and `export` on one recorded session (Brain mode, 10 calls) and on made-up sessions.
+- The reader, `stats` and `export` on one recorded trace (Brain mode, 10 calls) and on made-up traces.
 - `mctrain train` on the CPU, twice. The slow test trains 3 steps on a tiny model with random weights. A
-  longer run trained `Qwen/Qwen3-0.6B` for 30 steps on 15 examples from made-up sessions: the validation
+  longer run trained `Qwen/Qwen3-0.6B` for 30 steps on 15 examples from made-up traces: the validation
   loss went from 1.72 to 0.003.
 - The serving route, steps 1 to 4, with that adapter: merged, converted to GGUF, quantized to Q4_K_M and
   served by `llama-server`. `mctrain score` against it matched the recorded tool and arguments in 9 of 9
-  held-out examples from the made-up sessions, and `mctrain relabel` wrote examples from its replies.
-- `mctrain score` against the same server with the recorded session's five Task requests (about 4,600
+  held-out examples from the made-up traces, and `mctrain relabel` wrote examples from its replies.
+- `mctrain score` against the same server with the recorded trace's five Task requests (about 4,600
   tokens each, 30 tools): all five answers were well-formed tool calls, one named the recorded tool.
 
 - `mctrain serve` with stock `Qwen/Qwen3-0.6B` on the CPU, and the agent playing two scenarios of its gym
   against it (profile api `lmstudio`): requests, tool calls and token counts went through and were recorded
   in the traces. It passed neither scenario, as expected of a model that size.
-- `stats` and `export` on 31 sessions recorded by the agent's gym from recorded replies, and
+- `stats` and `export` on 31 traces recorded by the agent's gym from recorded replies, and
   `train --dry-run` on the 61 examples they gave (which is where the token counts under "Hardware" come
   from).
 
-The made-up sessions are nearly identical to each other, so those numbers show that the pieces work
+The made-up traces are nearly identical to each other, so those numbers show that the pieces work
 together. They say nothing about how well a model will play.
 
 Not run, and so untested:
 
 - Training on a CUDA GPU, with or without bitsandbytes 4-bit, and on Apple MPS.
-- Training on a dataset from real play. The one recorded session at hand does not carry permission to be
+- Training on a dataset from real play. The one recorded trace at hand does not carry permission to be
   trained on.
 - `score` and `relabel` against Ollama, LM Studio, vLLM or a hosted API.
 - The Ollama and LM Studio steps of "Serving a trained adapter", and playing in the agent with a model
@@ -420,7 +421,7 @@ pytest --run-slow      # also trains a few steps on the CPU with a tiny model fr
 ruff check . && ruff format --check .
 ```
 
-The tests build made-up sessions with `tests/tracebuilder.py`. No recorded session is in this repository,
+The tests build made-up traces with `tests/tracebuilder.py`. No recorded trace is in this repository,
 and none should be added: put traces under `local/`, which git ignores.
 
 The slow tests need the `train` extra and, the first time, a network connection to download
